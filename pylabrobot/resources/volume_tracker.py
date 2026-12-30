@@ -55,6 +55,7 @@ class VolumeTracker(SerializableMixin):
   ) -> None:
     if initial_volume is not None:
       validate_volume(initial_volume)
+    self._is_unknown = False
     self._is_disabled = False
     self.thing = thing
     self.max_volume = max_volume
@@ -76,9 +77,15 @@ class VolumeTracker(SerializableMixin):
     """Enable the volume tracker."""
     self._is_disabled = False
 
+  def mark_unknown(self) -> None:
+    """Discard pending changes when hardware completion cannot be determined."""
+    self.pending_volume = self.volume
+    self._is_unknown = True
+
   def set_volume(self, volume: float) -> None:
     """Set the volume in the container."""
     validate_volume(volume)
+    self._is_unknown = False
     self.volume = volume
     self.pending_volume = volume
 
@@ -101,6 +108,8 @@ class VolumeTracker(SerializableMixin):
 
   def get_used_volume(self) -> float:
     """Get the used volume of the container. Note that this includes pending operations."""
+    if self._is_unknown:
+      raise RuntimeError(f"Unknown volume for {self.thing}. Reconcile with set_volume().")
     return self.pending_volume
 
   def get_free_volume(self) -> float:
@@ -178,6 +187,7 @@ class VolumeTracker(SerializableMixin):
   def serialize(self) -> dict:
     """Serialize the volume tracker."""
     return {
+      **({"is_unknown": True} if self._is_unknown else {}),
       "volume": self.volume,
       "pending_volume": self.pending_volume,
       "thing": self.thing,
@@ -188,6 +198,7 @@ class VolumeTracker(SerializableMixin):
     """Load the state of the volume tracker."""
     validate_volume(state["volume"])
     validate_volume(state["pending_volume"])
+    self._is_unknown = state.get("is_unknown", False)
     self.volume = state["volume"]
     self.pending_volume = state["pending_volume"]
     self.thing = state["thing"]
