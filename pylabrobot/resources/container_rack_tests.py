@@ -32,6 +32,25 @@ class RackSerializationTests(unittest.TestCase):
       ),
     )
 
+  def test_positional_model_and_category(self):
+    for cls in (TubeRack, ContainerRack):
+      items = create_ordered_items_2d(
+        klass=ResourceHolder,
+        num_items_x=1,
+        num_items_y=1,
+        dx=1,
+        dy=1,
+        dz=1,
+        item_dx=10,
+        item_dy=10,
+        size_x=1,
+        size_y=1,
+        size_z=0,
+        name_prefix="rack",
+      )
+      rack: ContainerRack = cls("rack", 100, 100, 50, items, "model", "custom")
+      self.assertEqual((rack.model, rack.category), ("model", "custom"))
+
   def test_saved_rack_loads_with_its_positions_and_contents(self):
     for klass in (ContainerRack, TubeRack):
       with self.subTest(klass=klass.__name__):

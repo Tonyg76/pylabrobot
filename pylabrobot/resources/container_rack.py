@@ -58,9 +58,10 @@ class ContainerRack(ItemizedResource[ResourceHolder], Generic[T]):
     size_y: float,
     size_z: float,
     ordered_items: Optional[Dict[str, ResourceHolder]] = None,
-    ordering: Optional[OrderedDict[str, str]] = None,
     model: Optional[str] = None,
     category: str = "container_rack",
+    *,
+    ordering: Optional[OrderedDict[str, str]] = None,
   ):
     if ordering is None and (ordered_items is None or len(ordered_items) == 0):
       raise ValueError("ordered_items must be provided and non-empty")

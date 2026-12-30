@@ -25,9 +25,10 @@ class TubeRack(ContainerRack[Tube]):
     size_y: float,
     size_z: float,
     ordered_items: Optional[Dict[str, ResourceHolder]] = None,
-    ordering: Optional[OrderedDict[str, str]] = None,
     model: Optional[str] = None,
     category: str = "tube_rack",
+    *,
+    ordering: Optional[OrderedDict[str, str]] = None,
   ):
     super().__init__(
       name=name,
