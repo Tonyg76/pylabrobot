@@ -27,6 +27,23 @@ class ShakerTests(unittest.TestCase):
 
 
 class ShakerCancellationTests(unittest.IsolatedAsyncioTestCase):
+  async def test_cancelled_during_start(self):
+    backend = Mock(spec=ShakerChatterboxBackend)
+    backend.supports_locking = True
+    backend.start_shaking.side_effect = asyncio.CancelledError()
+    device = Shaker(
+      name="mock",
+      size_x=10,
+      size_y=10,
+      size_z=10,
+      backend=backend,
+      child_location=Coordinate.zero(),
+    )
+    with self.assertRaises(asyncio.CancelledError):
+      await device.shake(300, 60)
+    backend.stop_shaking.assert_awaited_once()
+    backend.unlock_plate.assert_awaited_once()
+
   async def test_cancelled_timed_shake_stops_and_unlocks(self):
     backend = Mock(spec=ShakerChatterboxBackend)
     backend.supports_locking = True
@@ -49,6 +66,13 @@ class ShakerCancellationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class FanCancellationTests(unittest.IsolatedAsyncioTestCase):
+  async def test_cancelled_during_start(self):
+    backend = Mock(spec=FanChatterboxBackend)
+    backend.turn_on.side_effect = asyncio.CancelledError()
+    with self.assertRaises(asyncio.CancelledError):
+      await Fan(backend=backend).turn_on(50, 60)
+    backend.turn_off.assert_awaited_once()
+
   async def test_cancelled_timed_run_turns_the_fan_off(self):
     backend = Mock(spec=FanChatterboxBackend)
     task = asyncio.create_task(Fan(backend=backend).turn_on(intensity=50, duration=60))
