@@ -140,3 +140,19 @@ class TestResourceStateVolume(unittest.TestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+def test_failed_pickup_does_not_stage_first_channel():
+  import pytest
+
+  first, second = _spot("one"), _spot("two")
+  x, y = TipTracker(thing="x"), TipTracker(thing="y")
+  y.add_tip(_tip("other"), origin=None)
+  with pytest.raises(RuntimeError):
+    queue_tip_pickups(
+      [
+        TipPickupIntent(0, first, first.get_tip(), x),
+        TipPickupIntent(1, second, second.get_tip(), y),
+      ]
+    )
+  assert first.has_tip() and not x.has_tip

@@ -59,16 +59,42 @@ class VolumeTransferIntent:
 
 
 def queue_tip_pickups(intents: Sequence[TipPickupIntent]) -> None:
+  """Stage the batch atomically, unwinding touched trackers on rejection."""
+  touched: list[TipTracker] = []
+  try:
+    _stage_pickups(intents, touched)
+  except BaseException:
+    for tracker in reversed(touched):
+      tracker.rollback()
+    raise
+
+
+def _stage_pickups(intents: Sequence[TipPickupIntent], touched: list[TipTracker]) -> None:
+  """Stage each operation and record the trackers to unwind."""
   """Queue spot remove + channel add (commit=False). Spot ops gated by tip tracking."""
   for intent in intents:
     if intent.channel_tracker.has_tip:
       raise RuntimeError(f"Channel {intent.channel} already has a tip")
     if does_tip_tracking() and not intent.tip_spot.tracker.is_disabled:
       intent.tip_spot.tracker.remove_tip(commit=False)
+      touched.append(intent.tip_spot.tracker)
     intent.channel_tracker.add_tip(intent.tip, origin=intent.tip_spot, commit=False)
+    touched.append(intent.channel_tracker)
 
 
 def queue_tip_drops(intents: Sequence[TipDropIntent]) -> None:
+  """Stage the batch atomically, unwinding touched trackers on rejection."""
+  touched: list[TipTracker] = []
+  try:
+    _stage_drops(intents, touched)
+  except BaseException:
+    for tracker in reversed(touched):
+      tracker.rollback()
+    raise
+
+
+def _stage_drops(intents: Sequence[TipDropIntent], touched: list[TipTracker]) -> None:
+  """Stage each operation and record the trackers to unwind."""
   """Queue channel remove; TipSpot destinations get the tip back. Trash: channel only."""
   for intent in intents:
     if not intent.tip.tracker.is_disabled and intent.tip.tracker.get_used_volume() > 1e-6:
@@ -79,9 +105,11 @@ def queue_tip_drops(intents: Sequence[TipDropIntent]) -> None:
     if not intent.channel_tracker.has_tip:
       raise RuntimeError(f"Channel {intent.channel} has no tip to drop")
     intent.channel_tracker.remove_tip(commit=False)
+    touched.append(intent.channel_tracker)
     if isinstance(intent.destination, TipSpot):
       if does_tip_tracking() and not intent.destination.tracker.is_disabled:
         intent.destination.tracker.add_tip(intent.tip, origin=None, commit=False)
+        touched.append(intent.destination.tracker)
 
 
 def finalize_tip_ops(
