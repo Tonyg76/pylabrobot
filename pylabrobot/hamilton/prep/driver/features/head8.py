@@ -36,7 +36,10 @@ from typing import (
   cast,
 )
 
-from pylabrobot.hamilton.liquid_class_resolver import get_volumes_and_classes
+from pylabrobot.hamilton.liquid_class_resolver import (
+  check_volume_arguments,
+  get_volumes_and_classes,
+)
 from pylabrobot.hamilton.liquid_classes import HamiltonLiquidClass
 from pylabrobot.hamilton.transport.tcp.packets import Address
 from pylabrobot.legacy.liquid_handling.errors import ChannelizedError
@@ -1410,6 +1413,12 @@ class Head8:
       raise ValueError(
         "disable_volume_correction sends the volume as given; a class would correct it"
       )
+    check_volume_arguments(
+      None if disable_volume_correction else [volume],
+      [volume] if disable_volume_correction else None,
+      given,
+      "moved",
+    )
     liquid, piston, classes = get_volumes_and_classes(
       containers,
       list(range(NUM_PROBES)),
