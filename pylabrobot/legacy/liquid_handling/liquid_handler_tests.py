@@ -1651,6 +1651,33 @@ class TestLiquidHandlerVolumeTracking(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(selected, [1])
     self.assertIsNone(self.lh._default_use_channels)
 
+  async def test_use_tips_preserves_cancellation_until_reconciled(self):
+    set_volume_tracking(True)
+    self.plate.get_item(0).tracker.set_volume(50)
+    self.backend.aspirate.side_effect = asyncio.CancelledError()
+    with self.assertRaises(asyncio.CancelledError):
+      async with self.lh.use_tips(self.tip_rack["A1"], channels=[2]):
+        await self.lh.aspirate(self.plate["A1"], vols=[10])
+    self.backend.drop_tips.assert_not_awaited()
+    with self.assertRaisesRegex(RuntimeError, "Unknown volume"):
+      await self.lh.discard_tips(use_channels=[2], allow_nonzero_volume=True)
+    self.lh.head[2].get_tip().tracker.set_volume(0)
+    await self.lh.discard_tips(use_channels=[2])
+    self.backend.drop_tips.assert_awaited_once()
+
+  async def test_cancelled_rack_drop_requires_confirmation(self):
+    set_tip_tracking(True)
+    await self.lh.pick_up_tips96(self.tip_rack)
+    self.backend.drop_tips96.side_effect = asyncio.CancelledError()
+    with self.assertRaises(asyncio.CancelledError):
+      await self.lh.drop_tips96(self.tip_rack)
+    self.assertTrue(all(t.has_tip for t in self.lh.head96.values()))
+    with self.assertRaisesRegex(RuntimeError, "reconcile"):
+      await self.lh.drop_tips96(self.tip_rack)
+    self.backend.drop_tips96.side_effect = None
+    self.lh.confirm_head96_state()
+    await self.lh.drop_tips96(self.tip_rack)
+
   async def test_use_tips_selects_channels(self):
     async with self.lh.use_tips(self.tip_rack["A1"], channels=[2]):
       self.assertEqual(self.lh._default_use_channels, [2])

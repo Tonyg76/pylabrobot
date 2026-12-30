@@ -1738,7 +1738,10 @@ class LiquidHandler(Resource, Machine):
 
     This is a convenience method that picks up tips from `tip_spots` on `channels` when entering
     the context, and discards them when exiting the context. When passing `discard=False`, the tips
-    will be returned instead of discarded.
+    will be returned instead of discarded. The selected channels are also the defaults inside
+    the context. Cancellation leaves tips mounted for reconciliation and skips automatic motion.
+    Confirm unknown volumes with set_volume before returning or discarding tips, even when
+    allow_nonzero_volume is enabled.
 
     Examples:
       Use tips from A1 to H1 on channels 0 to 7, then discard:
@@ -1775,14 +1778,19 @@ class LiquidHandler(Resource, Machine):
       raise ValueError("Number of tip spots and channels must match.")
 
     await self.pick_up_tips(tip_spots, use_channels=channels)
+    cancelled = False
     try:
       with self.use_channels(channels):
         yield
+    except asyncio.CancelledError:
+      cancelled = True
+      raise
     finally:
-      if discard:
-        await self.discard_tips(use_channels=channels)
-      else:
-        await self.return_tips(use_channels=channels)
+      if not cancelled:
+        if discard:
+          await self.discard_tips(use_channels=channels)
+        else:
+          await self.return_tips(use_channels=channels)
 
   @evented_operation("liquid_handler.tip_pickup_96", _tip_rack_pickup_event_context)
   async def pick_up_tips96(
