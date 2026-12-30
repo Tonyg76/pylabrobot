@@ -188,13 +188,6 @@ if __name__ == "__main__":
 
 
 class TestReadFraming(unittest.IsolatedAsyncioTestCase):
-  async def test_partial_timeout_is_not_eof(self):
-    io = Socket("test", "memory", 0)
-    io._reader = asyncio.StreamReader()
-    io._reader.feed_data(b"partial")
-    with self.assertRaises(TimeoutError):
-      await io.read_until_eof(timeout=0.01)
-
   async def test_validator_requires_exact_length(self):
     from pylabrobot.io.errors import ValidationError
     from pylabrobot.io.socket import SocketValidator

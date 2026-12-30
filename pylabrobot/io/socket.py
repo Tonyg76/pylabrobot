@@ -319,6 +319,9 @@ class Socket(IOBase):
         try:
           chunk = await asyncio.wait_for(self._reader.read(chunk_size), timeout=timeout)
         except asyncio.TimeoutError as exc:
+          # if some previous read attempts already return some data, we should consider this a success
+          if len(buf) > 0:
+            break
           logger.error("read_until_eof timeout: %r", exc)
           raise TimeoutError(f"Timeout while reading from socket after {timeout} seconds") from exc
         if len(chunk) == 0:

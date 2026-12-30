@@ -74,7 +74,6 @@ def queue_tip_pickups(intents: Sequence[TipPickupIntent]) -> None:
 
 
 def _stage_pickups(intents: Sequence[TipPickupIntent], touched: list[TipTracker]) -> None:
-  """Stage each operation and record the trackers to unwind."""
   """Queue spot remove + channel add (commit=False). Spot ops gated by tip tracking."""
   for intent in intents:
     if intent.channel_tracker.has_tip:
@@ -98,7 +97,6 @@ def queue_tip_drops(intents: Sequence[TipDropIntent]) -> None:
 
 
 def _stage_drops(intents: Sequence[TipDropIntent], touched: list[TipTracker]) -> None:
-  """Stage each operation and record the trackers to unwind."""
   """Queue channel remove; TipSpot destinations get the tip back. Trash: channel only."""
   for intent in intents:
     if not intent.tip.tracker.is_disabled and intent.tip.tracker.get_used_volume() > 1e-6:

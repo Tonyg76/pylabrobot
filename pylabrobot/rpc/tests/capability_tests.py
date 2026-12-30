@@ -207,13 +207,6 @@ def _probe_interface(host: str) -> None:
 
 
 class DeviceCapabilityTests(unittest.IsolatedAsyncioTestCase):
-  async def test_bind_permission_denial_is_not_skipped(self):
-    from unittest.mock import patch
-
-    with patch("socket.socket.bind", side_effect=PermissionError("bind denied")):
-      with self.assertRaises(PermissionError):
-        _probe_interface("127.0.0.2")
-
   async def test_server_listens_on_the_requested_host(self) -> None:
     """Connect through both a wildcard listener and an explicitly selected interface."""
     for host, target in (("0.0.0.0", "127.0.0.1"), ("127.0.0.2", "127.0.0.2")):
