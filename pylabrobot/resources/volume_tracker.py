@@ -1,4 +1,5 @@
 import contextlib
+import math
 import warnings
 from contextvars import ContextVar
 from typing import Callable, List, Optional, Tuple
@@ -36,6 +37,12 @@ def no_volume_tracking():
 VolumeTrackerCallback = Callable[[], None]
 
 
+def validate_volume(volume: float) -> None:
+  """Check a liquid amount independently of container capacity."""
+  if not math.isfinite(volume) or volume < 0:
+    raise ValueError(f"Expected a finite, non-negative volume, got {volume}.")
+
+
 class VolumeTracker(SerializableMixin):
   """A volume tracker tracks operations that change the volume in a container and raises errors
   if the volume operations are invalid."""
@@ -46,6 +53,8 @@ class VolumeTracker(SerializableMixin):
     max_volume: float,
     initial_volume: Optional[float] = None,
   ) -> None:
+    if initial_volume is not None:
+      validate_volume(initial_volume)
     self._is_disabled = False
     self.thing = thing
     self.max_volume = max_volume
@@ -69,6 +78,7 @@ class VolumeTracker(SerializableMixin):
 
   def set_volume(self, volume: float) -> None:
     """Set the volume in the container."""
+    validate_volume(volume)
     self.volume = volume
     self.pending_volume = volume
 
@@ -99,6 +109,7 @@ class VolumeTracker(SerializableMixin):
 
   def validate_remove_liquid(self, volume: float) -> None:
     """Check available liquid without changing volumes or notifying callbacks."""
+    validate_volume(volume)
     if (volume - self.get_used_volume()) > 1e-6:
       raise TooLittleLiquidError(
         f"Not enough liquid in container: {volume}uL > {self.get_used_volume()}uL."
@@ -114,6 +125,7 @@ class VolumeTracker(SerializableMixin):
 
   def validate_add_liquid(self, volume: float) -> None:
     """Check available capacity without changing volumes or notifying callbacks."""
+    validate_volume(volume)
     if (volume - self.get_free_volume()) > 1e-6:
       raise TooLittleVolumeError(
         f"Not enough space in container: {volume}uL > {self.get_free_volume()}uL."
@@ -174,6 +186,8 @@ class VolumeTracker(SerializableMixin):
 
   def load_state(self, state: dict) -> None:
     """Load the state of the volume tracker."""
+    validate_volume(state["volume"])
+    validate_volume(state["pending_volume"])
     self.volume = state["volume"]
     self.pending_volume = state["pending_volume"]
     self.thing = state["thing"]
