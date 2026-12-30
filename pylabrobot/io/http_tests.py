@@ -246,6 +246,22 @@ class HTTPValidatorRawTests(unittest.IsolatedAsyncioTestCase):
     build.assert_not_called()
     self.assertEqual((response.status, response.body), (200, b"\xff\xfe"))
 
+  async def test_replay_retains_required_headers_only(self):
+    from dataclasses import asdict
+
+    from pylabrobot.io.http import HTTPResponse
+
+    response = HTTPResponse(
+      status=302,
+      body=b"abc",
+      headers={"location": "/next", "content-length": "3", "set-cookie": "private"},
+    )
+    record = HTTP("test", "http://device.local")._encode_raw_capture("GET", "/test", None, response)
+    self.reader.next_command.return_value = asdict(record)
+    replay = await self.transport.request_raw("GET", "/test", allow_redirects=False)
+    self.assertEqual(replay.headers, {"location": "/next", "content-length": "3"})
+    self.assertNotIn("private", str(asdict(record)))
+
   async def test_different_raw_request_is_refused(self) -> None:
     with self.assertRaises(ValidationError):
       await self.transport.request_raw("POST", "/scan.tif", b"another request")

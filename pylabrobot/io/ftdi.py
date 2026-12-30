@@ -46,9 +46,9 @@ from pylabrobot.io.capture import (
   Command,
   capturer,
   get_capture_or_validation_active,
+  replay_error,
   require_live_io,
 )
-from pylabrobot.io.errors import ValidationError
 from pylabrobot.io.validation_utils import LOG_LEVEL_IO, align_sequences
 
 logger = logging.getLogger(__name__)
@@ -1135,7 +1135,9 @@ class FTDIValidator(FTDI):
       and next_command.action == "set_baudrate"
       and int(next_command.data) == baudrate
     ):
-      raise ValidationError(f"Next line is {next_command}, expected FTDI set_baudrate {baudrate}")
+      raise replay_error(
+        self.cr, f"Next line is {next_command}, expected FTDI set_baudrate {baudrate}"
+      )
 
   async def set_rts(self, level: bool):
     next_command = FTDICommand(**self.cr.next_command())
@@ -1145,7 +1147,7 @@ class FTDIValidator(FTDI):
       and next_command.action == "set_rts"
       and next_command.data == str(level)
     ):
-      raise ValidationError(f"Next line is {next_command}, expected FTDI set_rts {level}")
+      raise replay_error(self.cr, f"Next line is {next_command}, expected FTDI set_rts {level}")
 
   async def set_dtr(self, level: bool):
     next_command = FTDICommand(**self.cr.next_command())
@@ -1155,7 +1157,7 @@ class FTDIValidator(FTDI):
       and next_command.action == "set_dtr"
       and next_command.data == str(level)
     ):
-      raise ValidationError(f"Next line is {next_command}, expected FTDI set_dtr {level}")
+      raise replay_error(self.cr, f"Next line is {next_command}, expected FTDI set_dtr {level}")
 
   async def usb_reset(self):
     next_command = FTDICommand(**self.cr.next_command())
@@ -1164,8 +1166,8 @@ class FTDIValidator(FTDI):
       and next_command.device_id == self._device_id
       and next_command.action == "usb_reset"
     ):
-      raise ValidationError(
-        f"Next line is {next_command}, expected FTDI usb_reset {self._device_id}"
+      raise replay_error(
+        self.cr, f"Next line is {next_command}, expected FTDI usb_reset {self._device_id}"
       )
 
   async def set_latency_timer(self, latency: int):
@@ -1176,8 +1178,8 @@ class FTDIValidator(FTDI):
       and next_command.action == "set_latency_timer"
       and int(next_command.data) == latency
     ):
-      raise ValidationError(
-        f"Next line is {next_command}, expected FTDI set_latency_timer {latency}"
+      raise replay_error(
+        self.cr, f"Next line is {next_command}, expected FTDI set_latency_timer {latency}"
       )
 
   async def set_line_property(self, bits: int, stopbits: int, parity: int):
@@ -1188,8 +1190,9 @@ class FTDIValidator(FTDI):
       and next_command.action == "set_line_property"
       and next_command.data == f"{bits},{stopbits},{parity}"
     ):
-      raise ValidationError(
-        f"Next line is {next_command}, expected FTDI set_line_property {bits},{stopbits},{parity}"
+      raise replay_error(
+        self.cr,
+        f"Next line is {next_command}, expected FTDI set_line_property {bits},{stopbits},{parity}",
       )
 
   async def set_flowctrl(self, flowctrl: int):
@@ -1200,7 +1203,9 @@ class FTDIValidator(FTDI):
       and next_command.action == "set_flowctrl"
       and int(next_command.data) == flowctrl
     ):
-      raise ValidationError(f"Next line is {next_command}, expected FTDI set_flowctrl {flowctrl}")
+      raise replay_error(
+        self.cr, f"Next line is {next_command}, expected FTDI set_flowctrl {flowctrl}"
+      )
 
   async def usb_purge_rx_buffer(self):
     next_command = FTDICommand(**self.cr.next_command())
@@ -1209,8 +1214,8 @@ class FTDIValidator(FTDI):
       and next_command.device_id == self._device_id
       and next_command.action == "usb_purge_rx_buffer"
     ):
-      raise ValidationError(
-        f"Next line is {next_command}, expected FTDI usb_purge_rx_buffer {self._device_id}"
+      raise replay_error(
+        self.cr, f"Next line is {next_command}, expected FTDI usb_purge_rx_buffer {self._device_id}"
       )
 
   async def usb_purge_tx_buffer(self):
@@ -1220,8 +1225,8 @@ class FTDIValidator(FTDI):
       and next_command.device_id == self._device_id
       and next_command.action == "usb_purge_tx_buffer"
     ):
-      raise ValidationError(
-        f"Next line is {next_command}, expected FTDI usb_purge_tx_buffer {self._device_id}"
+      raise replay_error(
+        self.cr, f"Next line is {next_command}, expected FTDI usb_purge_tx_buffer {self._device_id}"
       )
 
   async def poll_modem_status(self) -> int:
@@ -1231,8 +1236,8 @@ class FTDIValidator(FTDI):
       and next_command.device_id == self._device_id
       and next_command.action == "poll_modem_status"
     ):
-      raise ValidationError(
-        f"Next line is {next_command}, expected FTDI poll_modem_status {self._device_id}"
+      raise replay_error(
+        self.cr, f"Next line is {next_command}, expected FTDI poll_modem_status {self._device_id}"
       )
     return int(next_command.data)
 
@@ -1243,10 +1248,12 @@ class FTDIValidator(FTDI):
       and next_command.device_id == self._device_id
       and next_command.action == "write"
     ):
-      raise ValidationError(f"Next line is {next_command}, expected FTDI write {self._device_id}")
+      raise replay_error(
+        self.cr, f"Next line is {next_command}, expected FTDI write {self._device_id}"
+      )
     if not next_command.data == data.hex():
       align_sequences(expected=next_command.data, actual=data.hex())
-      raise ValidationError("Data mismatch: difference was written to stdout.")
+      raise replay_error(self.cr, "Data mismatch: difference was written to stdout.")
     return len(data)
 
   async def read(self, num_bytes: int = 1) -> bytes:
@@ -1258,7 +1265,9 @@ class FTDIValidator(FTDI):
       # data is hex, so two characters per byte, and a short read is normal.
       and len(next_command.data) <= num_bytes * 2
     ):
-      raise ValidationError(f"Next line is {next_command}, expected FTDI read {self._device_id}")
+      raise replay_error(
+        self.cr, f"Next line is {next_command}, expected FTDI read {self._device_id}"
+      )
     return bytes.fromhex(next_command.data)
 
   # readline is inherited: it assembles the line from read(), so a replay goes through the

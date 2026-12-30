@@ -8,9 +8,9 @@ from pylabrobot.io.capture import (
   Command,
   capturer,
   get_capture_or_validation_active,
+  replay_error,
   require_live_io,
 )
-from pylabrobot.io.errors import ValidationError
 from pylabrobot.io.io import IOBase
 from pylabrobot.io.validation_utils import LOG_LEVEL_IO, align_sequences
 
@@ -276,7 +276,9 @@ class HIDValidator(HID):
       or command["device_id"] != self._unique_id
       or command["action"] != action
     ):
-      raise ValidationError(f"Next command is {command}, expected HID {action} {self._unique_id}")
+      raise replay_error(
+        self.cr, f"Next command is {command}, expected HID {action} {self._unique_id}"
+      )
     return HIDCommand(command["device_id"], command["action"], command["data"])
 
   async def setup(self):
@@ -290,7 +292,7 @@ class HIDValidator(HID):
     write_data = report_id + data
     if not next_command.data == write_data.hex():
       align_sequences(expected=next_command.data, actual=write_data.hex())
-      raise ValidationError("Data mismatch: difference was written to stdout.")
+      raise replay_error(self.cr, "Data mismatch: difference was written to stdout.")
     return len(write_data)
 
   async def send_feature_report(self, data: bytes, report_id: bytes = b"\x00") -> int:
@@ -300,12 +302,14 @@ class HIDValidator(HID):
     command = self._next_command("send_feature_report")
     report = report_id + data
     if command.data != report.hex():
-      raise ValidationError(f"Expected feature report {command.data}, got {report.hex()}")
+      raise replay_error(self.cr, f"Expected feature report {command.data}, got {report.hex()}")
     return len(report)
 
   async def read(self, size: int, timeout: int) -> bytes:
     command = self._next_command("read")
     data = bytes.fromhex(command.data)
     if len(data) > size:
-      raise ValidationError(f"Captured HID read has {len(data)} bytes, requested at most {size}")
+      raise replay_error(
+        self.cr, f"Captured HID read has {len(data)} bytes, requested at most {size}"
+      )
     return data

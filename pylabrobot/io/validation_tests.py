@@ -11,6 +11,38 @@ from pylabrobot.io.validation import end_validation, validate
 
 
 class TestIsolation(unittest.IsolatedAsyncioTestCase):
+  async def test_caught_mismatch_still_fails_session(self):
+    import json
+
+    from pylabrobot.io.http import HTTPValidator
+
+    with tempfile.TemporaryDirectory() as d:
+      log = Path(d) / "capture.json"
+      log.write_text(
+        json.dumps(
+          {
+            "commands": [
+              dict(
+                module="http",
+                device_id="http://device.local",
+                action="GET",
+                path="/a",
+                status=200,
+                request_base64=None,
+                response_base64="",
+              )
+            ]
+          }
+        )
+      )
+      reader = validate(str(log))
+      try:
+        with self.assertRaises(ValidationError):
+          await HTTPValidator(reader, "test", "http://device.local").request_raw("GET", "/b")
+      finally:
+        with self.assertRaises(ValidationError):
+          end_validation()
+
   async def test_existing_transport_blocked(self):
     runner = CommandLineTransport("mock", "mock")
     with patch("shutil.which", return_value="/nonexistent/mock"):

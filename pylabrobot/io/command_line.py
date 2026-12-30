@@ -10,9 +10,9 @@ from pylabrobot.io.capture import (
   Command,
   capturer,
   get_capture_or_validation_active,
+  replay_error,
   require_live_io,
 )
-from pylabrobot.io.errors import ValidationError
 from pylabrobot.io.validation_utils import LOG_LEVEL_IO
 from pylabrobot.serializer import SerializableMixin
 
@@ -247,17 +247,19 @@ class CommandLineValidator(CommandLineTransport):
       and next_command.device_id == self.executable
       and next_command.action == "run"
     ):
-      raise ValidationError(
+      raise replay_error(
+        self.cr,
         f"Expected command-line run for {self.executable}, got "
-        f"{next_command.module} {next_command.action} for {next_command.device_id}"
+        f"{next_command.module} {next_command.action} for {next_command.device_id}",
       )
     if next_command.arguments != list(arguments):
-      raise ValidationError(
-        f"Command-line arguments differ: expected {next_command.arguments}, got {list(arguments)}"
+      raise replay_error(
+        self.cr,
+        f"Command-line arguments differ: expected {next_command.arguments}, got {list(arguments)}",
       )
     if next_command.timeout != timeout:
-      raise ValidationError(
-        f"Command-line timeout differs: expected {next_command.timeout}, got {timeout}"
+      raise replay_error(
+        self.cr, f"Command-line timeout differs: expected {next_command.timeout}, got {timeout}"
       )
     return CommandLineResult(
       returncode=next_command.returncode,

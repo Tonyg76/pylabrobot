@@ -12,9 +12,9 @@ from pylabrobot.io.capture import (
   Command,
   capturer,
   get_capture_or_validation_active,
+  replay_error,
   require_live_io,
 )
-from pylabrobot.io.errors import ValidationError
 from pylabrobot.io.validation_utils import LOG_LEVEL_IO, align_sequences
 
 _SERIAL_IMPORT_ERROR: Optional[ImportError] = None
@@ -499,10 +499,10 @@ class SerialValidator(Serial):
       and next_command.device_id == self._port
       and next_command.action == "write"
     ):
-      raise ValidationError(f"Next line is {next_command}, expected Serial write")
+      raise replay_error(self.cr, f"Next line is {next_command}, expected Serial write")
     if next_command.data != _recorded(data):
       align_sequences(expected=next_command.data, actual=_recorded(data))
-      raise ValidationError("Data mismatch: difference was written to stdout.")
+      raise replay_error(self.cr, "Data mismatch: difference was written to stdout.")
 
   async def read(self, num_bytes: int = 1) -> bytes:
     next_command = SerialCommand(**self.cr.next_command())
@@ -512,7 +512,7 @@ class SerialValidator(Serial):
       and next_command.action == "read"
       and len(next_command.data) == num_bytes
     ):
-      raise ValidationError(f"Next line is {next_command}, expected Serial read {num_bytes}")
+      raise replay_error(self.cr, f"Next line is {next_command}, expected Serial read {num_bytes}")
     return next_command.data.encode("latin-1")
 
   async def readline(self) -> bytes:  # type: ignore # very dumb it's reading from pyserial
@@ -522,7 +522,7 @@ class SerialValidator(Serial):
       and next_command.device_id == self._port
       and next_command.action == "readline"
     ):
-      raise ValidationError(f"Next line is {next_command}, expected Serial readline")
+      raise replay_error(self.cr, f"Next line is {next_command}, expected Serial readline")
     return next_command.data.encode("latin-1")
 
   async def send_break(self, duration: float):
@@ -532,9 +532,9 @@ class SerialValidator(Serial):
       and next_command.device_id == self._port
       and next_command.action == "send_break"
     ):
-      raise ValidationError(f"Next line is {next_command}, expected Serial send_break")
+      raise replay_error(self.cr, f"Next line is {next_command}, expected Serial send_break")
     if float(next_command.data) != duration:
-      raise ValidationError("Data mismatch: difference was written to stdout.")
+      raise replay_error(self.cr, "Data mismatch: difference was written to stdout.")
 
   async def reset_input_buffer(self):
     next_command = SerialCommand(**self.cr.next_command())
@@ -543,7 +543,9 @@ class SerialValidator(Serial):
       and next_command.device_id == self._port
       and next_command.action == "reset_input_buffer"
     ):
-      raise ValidationError(f"Next line is {next_command}, expected Serial reset_input_buffer")
+      raise replay_error(
+        self.cr, f"Next line is {next_command}, expected Serial reset_input_buffer"
+      )
 
   async def reset_output_buffer(self):
     next_command = SerialCommand(**self.cr.next_command())
@@ -552,7 +554,9 @@ class SerialValidator(Serial):
       and next_command.device_id == self._port
       and next_command.action == "reset_output_buffer"
     ):
-      raise ValidationError(f"Next line is {next_command}, expected Serial reset_output_buffer")
+      raise replay_error(
+        self.cr, f"Next line is {next_command}, expected Serial reset_output_buffer"
+      )
 
   @property
   def dtr(self) -> bool:
@@ -562,7 +566,7 @@ class SerialValidator(Serial):
       and next_command.device_id == self._port
       and next_command.action == "get_dtr"
     ):
-      raise ValidationError(f"Next line is {next_command}, expected Serial get_dtr")
+      raise replay_error(self.cr, f"Next line is {next_command}, expected Serial get_dtr")
     return next_command.data.lower() == "true"
 
   @dtr.setter
@@ -573,9 +577,9 @@ class SerialValidator(Serial):
       and next_command.device_id == self._port
       and next_command.action == "set_dtr"
     ):
-      raise ValidationError(f"Next line is {next_command}, expected Serial set_dtr")
+      raise replay_error(self.cr, f"Next line is {next_command}, expected Serial set_dtr")
     if next_command.data.lower() != str(value).lower():
-      raise ValidationError("Data mismatch: difference was written to stdout.")
+      raise replay_error(self.cr, "Data mismatch: difference was written to stdout.")
 
   @property
   def rts(self) -> bool:
@@ -585,7 +589,7 @@ class SerialValidator(Serial):
       and next_command.device_id == self._port
       and next_command.action == "get_rts"
     ):
-      raise ValidationError(f"Next line is {next_command}, expected Serial get_rts")
+      raise replay_error(self.cr, f"Next line is {next_command}, expected Serial get_rts")
     return next_command.data.lower() == "true"
 
   @rts.setter
@@ -596,6 +600,6 @@ class SerialValidator(Serial):
       and next_command.device_id == self._port
       and next_command.action == "set_rts"
     ):
-      raise ValidationError(f"Next line is {next_command}, expected Serial set_rts")
+      raise replay_error(self.cr, f"Next line is {next_command}, expected Serial set_rts")
     if next_command.data.lower() != str(value).lower():
-      raise ValidationError("Data mismatch: difference was written to stdout.")
+      raise replay_error(self.cr, "Data mismatch: difference was written to stdout.")

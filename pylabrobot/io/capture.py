@@ -91,8 +91,15 @@ class _CaptureWriter:
     return self._tempfile is not None
 
 
+def replay_error(reader: "CaptureReader", message: str) -> ValidationError:
+  """Keep a caught mismatch from turning into a successful validation."""
+  reader._failed = True
+  return ValidationError(message)
+
+
 class CaptureReader:
   def __init__(self, path: str):
+    self._failed = False
     self.path = path
     self.commands: List[dict] = []
     with open(path, "r") as f:
@@ -107,6 +114,8 @@ class CaptureReader:
     _capture_or_validation_active = True
 
   def next_command(self) -> dict:
+    if self._command_idx >= len(self.commands):
+      raise replay_error(self, "Unexpected command after end of capture")
     command = self.commands[self._command_idx]
     self._command_idx += 1
     return command
@@ -120,6 +129,8 @@ class CaptureReader:
     """
     global _capture_or_validation_active
     try:
+      if self._failed:
+        raise ValidationError("Replay failed because a command did not match the capture")
       if _live_io_attempted:
         raise ValidationError("Live I/O was attempted during validation")
       if self._command_idx < len(self.commands):
@@ -135,7 +146,7 @@ class CaptureReader:
 
   def reset(self):
     self._command_idx = 0
-
+    self._failed = False
     self.start()
 
 

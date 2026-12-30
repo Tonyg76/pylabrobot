@@ -8,9 +8,9 @@ from pylabrobot.io.capture import (
   Command,
   capturer,
   get_capture_or_validation_active,
+  replay_error,
   require_live_io,
 )
-from pylabrobot.io.errors import ValidationError
 from pylabrobot.io.io import IOBase
 from pylabrobot.io.validation_utils import LOG_LEVEL_IO, align_sequences
 
@@ -384,14 +384,15 @@ class SocketValidator(Socket):
       and next_command.device_id == self._unique_id
       and next_command.action == "write"
     ):
-      raise ValidationError(
+      raise replay_error(
+        self.cr,
         f"Expected socket write command to {self._unique_id}, "
-        f"got {next_command.module} {next_command.action} to {next_command.device_id}"
+        f"got {next_command.module} {next_command.action} to {next_command.device_id}",
       )
     expected = bytes.fromhex(next_command.data)
     if not expected == data:
       align_sequences(expected=expected.decode("latin-1"), actual=data.decode("latin-1"))
-      raise ValidationError("Data mismatch: difference was written to stdout.")
+      raise replay_error(self.cr, "Data mismatch: difference was written to stdout.")
 
   async def read(self, *args, **kwargs) -> bytes:
     """Return captured read data for validation."""
@@ -401,9 +402,10 @@ class SocketValidator(Socket):
       and next_command.device_id == self._unique_id
       and next_command.action == "read"
     ):
-      raise ValidationError(
+      raise replay_error(
+        self.cr,
         f"Expected socket read command from {self._unique_id}, "
-        f"got {next_command.module} {next_command.action} from {next_command.device_id}"
+        f"got {next_command.module} {next_command.action} from {next_command.device_id}",
       )
     return bytes.fromhex(next_command.data)
 
@@ -415,9 +417,10 @@ class SocketValidator(Socket):
       and next_command.device_id == self._unique_id
       and next_command.action == "readline"
     ):
-      raise ValidationError(
+      raise replay_error(
+        self.cr,
         f"Expected socket readline command from {self._unique_id}, "
-        f"got {next_command.module} {next_command.action} from {next_command.device_id}"
+        f"got {next_command.module} {next_command.action} from {next_command.device_id}",
       )
     return bytes.fromhex(next_command.data)
 
@@ -434,10 +437,11 @@ class SocketValidator(Socket):
         expected_sep = bytes.fromhex(next_command.action.split("readuntil:")[1])
       else:
         expected_sep = None
-      raise ValidationError(
+      raise replay_error(
+        self.cr,
         f"Expected socket readuntil command from {self._unique_id}, "
         f"got {next_command.module} {next_command.action} from {next_command.device_id}"
-        f" (expected separator {expected_sep!r}, got {separator!r})"
+        f" (expected separator {expected_sep!r}, got {separator!r})",
       )
     return bytes.fromhex(next_command.data)
 
@@ -449,13 +453,14 @@ class SocketValidator(Socket):
       and next_command.device_id == self._unique_id
       and next_command.action == "read_exact"
     ):
-      raise ValidationError(
+      raise replay_error(
+        self.cr,
         f"Expected socket read_exact command from {self._unique_id}, "
-        f"got {next_command.module} {next_command.action} from {next_command.device_id}"
+        f"got {next_command.module} {next_command.action} from {next_command.device_id}",
       )
     data = bytes.fromhex(next_command.data)
     if len(data) != num_bytes:
-      raise ValidationError(f"Expected {num_bytes} bytes, capture contains {len(data)}")
+      raise replay_error(self.cr, f"Expected {num_bytes} bytes, capture contains {len(data)}")
     return data
 
   async def read_until_eof(self, *args, **kwargs) -> bytes:
@@ -466,8 +471,9 @@ class SocketValidator(Socket):
       and next_command.device_id == self._unique_id
       and next_command.action == "read_until_eof"
     ):
-      raise ValidationError(
+      raise replay_error(
+        self.cr,
         f"Expected socket read_until_eof command from {self._unique_id}, "
-        f"got {next_command.module} {next_command.action} from {next_command.device_id}"
+        f"got {next_command.module} {next_command.action} from {next_command.device_id}",
       )
     return bytes.fromhex(next_command.data)
