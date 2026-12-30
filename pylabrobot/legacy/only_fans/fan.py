@@ -26,12 +26,14 @@ class Fan(Machine):
       duration: time to run the fan for. If None, run until `turn_off` is called.
     """
 
-    await self.backend.turn_on(intensity=intensity)
-
-    if duration is not None:
-      try:
+    running = False
+    try:
+      await self.backend.turn_on(intensity=intensity)
+      running = True
+      if duration is not None:
         await asyncio.sleep(duration)
-      finally:
+    finally:
+      if not running or duration is not None:
         await self.backend.turn_off()
 
   async def turn_off(self):
