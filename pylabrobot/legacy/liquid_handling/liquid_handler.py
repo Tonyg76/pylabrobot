@@ -64,6 +64,7 @@ from pylabrobot.resources import (
 )
 from pylabrobot.resources.errors import HasTipError
 from pylabrobot.resources.rotation import Rotation
+from pylabrobot.resources.volume_tracker import validate_volume
 from pylabrobot.serializer import deserialize, serialize
 
 from .backends import LiquidHandlerBackend
@@ -491,7 +492,8 @@ class LiquidHandler(Resource, Machine):
         will have no tip.
     """
 
-    assert set(state.keys()).issubset(set(self.head.keys())), "Invalid channel."
+    if not set(state).issubset(self.head):
+      raise ValueError("Invalid channel.")
 
     for channel, tip in state.items():
       if tip is None:
@@ -722,7 +724,8 @@ class LiquidHandler(Resource, Machine):
 
     # fix arguments
     use_channels = use_channels or self._default_use_channels or list(range(len(tip_spots)))
-    assert len(set(use_channels)) == len(use_channels), "Channels must be unique."
+    if len(set(use_channels)) != len(use_channels):
+      raise ValueError("Channels must be unique.")
 
     tips = [tip_spot.get_tip() for tip_spot in tip_spots]
 
@@ -742,9 +745,8 @@ class LiquidHandler(Resource, Machine):
     # checks
     self._assert_resources_exist(tip_spots)
     self._make_sure_channels_exist(use_channels)
-    assert len(tip_spots) == len(offsets) == len(use_channels), (
-      "Number of tips and offsets and use_channels must be equal."
-    )
+    if not (len(tip_spots) == len(offsets) == len(use_channels)):
+      raise ValueError("Number of tips and offsets and use_channels must be equal.")
 
     # create operations
     pickups = [
@@ -881,7 +883,8 @@ class LiquidHandler(Resource, Machine):
 
     # fix arguments
     use_channels = use_channels or self._default_use_channels or list(range(len(tip_spots)))
-    assert len(set(use_channels)) == len(use_channels), "Channels must be unique."
+    if len(set(use_channels)) != len(use_channels):
+      raise ValueError("Channels must be unique.")
 
     tips = []
     for channel in use_channels:
@@ -896,9 +899,8 @@ class LiquidHandler(Resource, Machine):
     # checks
     self._assert_resources_exist(tip_spots)
     self._make_sure_channels_exist(use_channels)
-    assert len(tip_spots) == len(offsets) == len(use_channels) == len(tips), (
-      "Number of channels and offsets and use_channels and tips must be equal."
-    )
+    if not (len(tip_spots) == len(offsets) == len(use_channels) == len(tips)):
+      raise ValueError("Number of channels and offsets and use_channels and tips must be equal.")
 
     # create operations
     drops = [
@@ -1202,7 +1204,8 @@ class LiquidHandler(Resource, Machine):
     self._check_containers(resources)
 
     use_channels = use_channels or self._default_use_channels or list(range(len(resources)))
-    assert len(set(use_channels)) == len(use_channels), "Channels must be unique."
+    if len(set(use_channels)) != len(use_channels):
+      raise ValueError("Channels must be unique.")
 
     # expand default arguments
     offsets = offsets or [Coordinate.zero()] * len(use_channels)
@@ -1283,6 +1286,10 @@ class LiquidHandler(Resource, Machine):
       del backend_kwargs[extra]
 
     # actually aspirate the liquid. The trackers are queued inside the try, so a tracker that
+    for amount in vols:
+      validate_volume(amount)
+    if mix is not None and len(mix) != len(use_channels):
+      raise ValueError("Provide one mix entry per channel.")
     # refuses an operation rolls every channel back below, just like a backend error.
     error: Optional[Exception] = None
     try:
@@ -1396,7 +1403,8 @@ class LiquidHandler(Resource, Machine):
     self._check_containers(resources)
 
     use_channels = use_channels or self._default_use_channels or list(range(len(resources)))
-    assert len(set(use_channels)) == len(use_channels), "Channels must be unique."
+    if len(set(use_channels)) != len(use_channels):
+      raise ValueError("Channels must be unique.")
 
     # expand default arguments
     offsets = offsets or [Coordinate.zero()] * len(use_channels)
@@ -1451,6 +1459,10 @@ class LiquidHandler(Resource, Machine):
 
     # create operations
     dispenses = [
+    for amount in vols:
+      validate_volume(amount)
+    if mix is not None and len(mix) != len(use_channels):
+      raise ValueError("Provide one mix entry per channel.")
       SingleChannelDispense(
         resource=r,
         volume=v,
@@ -1587,7 +1599,17 @@ class LiquidHandler(Resource, Machine):
       if ratios is None:
         ratios = [1] * len(targets)
 
-      target_vols = [source_vol * r / sum(ratios) for r in ratios]
+      validate_volume(source_vol)
+      for ratio in ratios:
+        validate_volume(ratio)
+      total = sum(ratios)
+      validate_volume(total)
+      if total == 0:
+        raise ValueError("At least one ratio must be positive.")
+      target_vols = [source_vol * (r / total) for r in ratios]
+
+    for amount in target_vols:
+      validate_volume(amount)
 
     await self.aspirate(
       resources=[source],
@@ -1595,13 +1617,26 @@ class LiquidHandler(Resource, Machine):
       flow_rates=[aspiration_flow_rate],
       **backend_kwargs,
     )
+    if not targets:
+      raise ValueError("Provide at least one target.")
+    for name, values in (
+      ("target_vols", target_vols),
+      ("ratios", ratios),
+      ("dispense_flow_rates", dispense_flow_rates),
+    ):
+      if values is not None and len(values) != len(targets):
+        raise ValueError(f"Length of {name} must match the number of targets.")
+    channels = list(backend_kwargs.pop("use_channels", None) or self._default_use_channels or [0])
+    if len(channels) != 1:
+      raise ValueError("Transfer requires exactly one channel.")
+
     dispense_flow_rates = dispense_flow_rates or [None] * len(targets)
-    for target, vol, dfr in zip(targets, target_vols, dispense_flow_rates):
+    for target, vol, dfr in zip(targets, target_vols, dispense_flow_rates, strict=True):
       await self.dispense(
         resources=[target],
         vols=[vol],
         flow_rates=[dfr],
-        use_channels=[0],
+        use_channels=channels,
         **backend_kwargs,
       )
 
@@ -1611,6 +1646,7 @@ class LiquidHandler(Resource, Machine):
 
     Examples:
       Use channel index 2 for all liquid handling operations inside the context:
+      use_channels=channels,
 
       >>> with lh.use_channels([2]):
       ...   await lh.pick_up_tips(tip_rack["A1"])
@@ -1632,7 +1668,7 @@ class LiquidHandler(Resource, Machine):
     try:
       yield
     finally:
-      self._default_use_channels = None
+      self._default_use_channels = previous
 
   @contextlib.asynccontextmanager
   async def use_tips(
@@ -1647,6 +1683,7 @@ class LiquidHandler(Resource, Machine):
     the context, and discards them when exiting the context. When passing `discard=False`, the tips
     will be returned instead of discarded.
 
+    previous = self._default_use_channels
     Examples:
       Use tips from A1 to H1 on channels 0 to 7, then discard:
 
@@ -2027,6 +2064,7 @@ class LiquidHandler(Resource, Machine):
       )
 
     if len(containers) == 1:  # single container
+    validate_volume(volume)
       container = containers[0]
       if not self._check_96_head_fits_in_container(container):
         raise ValueError("Container too small to accommodate 96 head")
@@ -2184,6 +2222,7 @@ class LiquidHandler(Resource, Machine):
     # if we do not (for example because the plunger was up on tip pickup), and we
     # do not have volume tracking enabled, we just ignore it.
     if len(containers) == 1:  # single container
+    validate_volume(volume)
       container = containers[0]
       if not self._check_96_head_fits_in_container(container):
         raise ValueError("Container too small to accommodate 96 head")
@@ -2467,9 +2506,8 @@ class LiquidHandler(Resource, Machine):
 
     # get the location of the destination
     if isinstance(destination, ResourceStack):
-      assert destination.direction == "z", (
-        "Only ResourceStacks with direction 'z' are currently supported"
-      )
+      if destination.direction != "z":
+        raise ValueError("Only ResourceStacks with direction 'z' are currently supported")
 
       # the resource can be rotated wrt the ResourceStack. This is allowed as long
       # as it's in multiples of 180 degrees. 90 degrees is not allowed.
@@ -2791,7 +2829,8 @@ class LiquidHandler(Resource, Machine):
 
     if "default_offset_head96" in data:
       default_offset = deserialize(data["default_offset_head96"], allow_marshal=allow_marshal)
-      assert isinstance(default_offset, Coordinate)
+      if not isinstance(default_offset, Coordinate):
+        raise TypeError("Expected a Coordinate for default_offset_head96.")
     else:
       default_offset = Coordinate.zero()
 
@@ -2820,25 +2859,29 @@ class LiquidHandler(Resource, Machine):
       channel=channel,
     )
 
-    assert 0 <= channel < self.backend.num_channels, f"Invalid channel: {channel}"
+    if not (0 <= channel < self.backend.num_channels):
+      raise ValueError(f"Invalid channel: {channel}")
     await self.backend.prepare_for_manual_channel_operation(channel=channel)
 
   async def move_channel_x(self, channel: int, x: float):
     """Move channel to absolute x position"""
     self._log_command("move_channel_x", channel=channel, x=x)
-    assert 0 <= channel < self.backend.num_channels, f"Invalid channel: {channel}"
+    if not (0 <= channel < self.backend.num_channels):
+      raise ValueError(f"Invalid channel: {channel}")
     await self.backend.move_channel_x(channel=channel, x=x)
 
   async def move_channel_y(self, channel: int, y: float):
     """Move channel to absolute y position"""
     self._log_command("move_channel_y", channel=channel, y=y)
-    assert 0 <= channel < self.backend.num_channels, f"Invalid channel: {channel}"
+    if not (0 <= channel < self.backend.num_channels):
+      raise ValueError(f"Invalid channel: {channel}")
     await self.backend.move_channel_y(channel=channel, y=y)
 
   async def move_channel_z(self, channel: int, z: float):
     """Move channel to absolute z position"""
     self._log_command("move_channel_z", channel=channel, z=z)
-    assert 0 <= channel < self.backend.num_channels, f"Invalid channel: {channel}"
+    if not (0 <= channel < self.backend.num_channels):
+      raise ValueError(f"Invalid channel: {channel}")
     await self.backend.move_channel_z(channel=channel, z=z)
 
   # -- Resource methods --
@@ -2902,7 +2945,8 @@ class LiquidHandler(Resource, Machine):
       try:
         await self.drop_tips(spots, use_channels=channels, z_position_at_end_of_a_command=z_height)
       except Exception as e:
-        assert spots[0].location is not None, "TipSpot location must be at a location"
+        if spots[0].location is None:
+          raise ValueError("TipSpot location must be at a location")
         print(f"Warning: drop_tips failed for cluster at x={spots[0].location.x}: {e}")
 
     def missed(error: Exception) -> Optional[Collection[int]]:

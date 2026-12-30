@@ -968,11 +968,48 @@ class TestLiquidHandlerCommands(unittest.IsolatedAsyncioTestCase):
     with self.assertRaises(ValueError):
       await self.lh.dispense96(mixed, 10)
 
+  async def test_transfer_preserves_selected_channel(self):
+    """Each dispense uses the same tip that aspirated the liquid."""
+    await self.lh.pick_up_tips(self.tip_rack["A1"], use_channels=[2])
+    with self.lh.use_channels([2]):
+      await self.lh.transfer(self.plate.get_item("A1"), self.plate["A2:A3"], source_vol=10)
+    self.assertEqual(self.backend.aspirate.call_args.kwargs["use_channels"], [2])
+    self.assertEqual(
+      [c.kwargs["use_channels"] for c in self.backend.dispense.call_args_list], [[2], [2]]
+    )
+
+  async def test_transfer_rejects_mismatched_lists_before_aspiration(self):
+    """A destination requires one value from each supplied list."""
+    await self.lh.pick_up_tips(self.tip_rack["A1"])
+    cases: list[dict[str, Any]] = [
+      {"target_vols": [5]},
+      {"source_vol": 10, "ratios": [1, 1, 1]},
+      {"source_vol": 10, "dispense_flow_rates": [1]},
+    ]
+    for options in cases:
+      with self.subTest(options=options), self.assertRaises(ValueError):
+        await self.lh.transfer(self.plate.get_item("A1"), self.plate["A2:A3"], **options)
+    self.backend.aspirate.assert_not_called()
+    self.backend.dispense.assert_not_called()
+
+  async def test_duplicate_channels(self):
+    """Operational preconditions must also hold under optimized Python."""
+    with self.assertRaises(ValueError):
+      await self.lh.pick_up_tips(self.tip_rack["A1:B1"], use_channels=[0, 0])
+    self.backend.pick_up_tips.assert_not_called()
+
   async def test_incompatible_stamp_shape(self):
     """Reject incompatible plate shapes before moving liquid."""
     with self.assertRaises(ValueError):
       await self.lh.stamp(self.plate, Revvity_384_wellplate_28ul_Ub(name="other"), volume=1)
     self.backend.aspirate96.assert_not_called()
+
+  async def test_transfer_rejects_invalid_components(self):
+    """Invalid destination volumes cannot be hidden by a valid sum."""
+    await self.lh.pick_up_tips(self.tip_rack["A1"])
+    with self.assertRaises(ValueError):
+      await self.lh.transfer(self.plate.get_item("A1"), self.plate["A2:A3"], target_vols=[-1, 10])
+    self.backend.aspirate.assert_not_called()
 
   async def test_transfer(self):
     t = self.tip_rack.get_item("A1").get_tip()
