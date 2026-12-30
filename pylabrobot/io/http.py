@@ -432,3 +432,34 @@ class HTTPValidator(HTTP):
     if recorded.status >= 400:
       raise HTTPError(normalized_method, self._url(path), recorded.status, recorded.response)
     return {} if recorded.response == "" else dict(json.loads(recorded.response))
+
+  async def request_raw(
+    self,
+    method: str,
+    path: str,
+    body: Optional[bytes] = None,
+    *,
+    headers: Optional[Mapping[str, str]] = None,
+    allow_redirects: bool = True,
+  ) -> HTTPResponse:
+    """Return the next recorded raw exchange. Response headers are not recorded, so none replay."""
+    normalized_method = method.upper()
+    request_base64 = base64.b64encode(body).decode("ascii") if body is not None else None
+    command = self.cr.next_command()
+    if not (
+      command.get("module") == "http"
+      and command.get("device_id") == self.base_url
+      and command.get("action") == normalized_method
+      and command.get("path") == path
+      and "response_base64" in command
+    ):
+      raise ValidationError(
+        f"Expected raw http {normalized_method} {path} to {self.base_url}, "
+        f"got {command.get('module')} {command.get('action')} {command.get('path')} "
+        f"to {command.get('device_id')}"
+      )
+    if command.get("request_base64") != request_base64:
+      raise ValidationError(f"Request body mismatch on raw {normalized_method} {path}")
+    return HTTPResponse(
+      status=command["status"], body=base64.b64decode(command["response_base64"]), headers={}
+    )

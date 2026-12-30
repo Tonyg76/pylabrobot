@@ -32,6 +32,7 @@ class TestIsolation(unittest.IsolatedAsyncioTestCase):
 
   async def test_explicit_replay_can_be_built_after_validation_starts(self):
     import json
+
     from pylabrobot.io.socket import SocketValidator
 
     with tempfile.TemporaryDirectory() as d:

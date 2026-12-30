@@ -939,7 +939,6 @@ class FTDI(IOBase):
     return value
 
   async def request_serial(self) -> str:
-    require_live_io()
     return self.device_id
 
   async def stop(self):
@@ -1080,7 +1079,6 @@ class FTDI(IOBase):
       ValueError: if `terminator` is empty.
       TimeoutError: if no complete line arrives within `timeout`.
     """
-    require_live_io()
     if not terminator:
       raise ValueError("terminator must be at least one byte")
     loop = asyncio.get_running_loop()
