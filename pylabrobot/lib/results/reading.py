@@ -87,9 +87,10 @@ def _get_result(read: int, rows: List[Dict[str, Any]]) -> ReadResult:
       f"read {read} incomplete or duplicated: expected {expected} rows, got {len(rows)}"
     )
   variable = {"value", "well", "row", "column"}
-  axis = first.get("scan_axis")
+  axis: Optional[str] = None
   if mode == "fluorescence_spectrum":
     axes = ("excitation_wavelength", "emission_wavelength")
+    axis = first.get("scan_axis")
     if axis is None:
       varying = [key for key in axes if len({row[key] for row in rows}) > 1]
       if len(varying) != 1:
@@ -97,15 +98,15 @@ def _get_result(read: int, rows: List[Dict[str, Any]]) -> ReadResult:
       axis = varying[0]
     if axis not in axes:
       raise ValueError(f"read {read} has invalid fluorescence scan axis")
-    variable.add(axis)
   elif mode == "absorbance_spectrum":
     axis = "wavelength"
+  if axis is not None:
     variable.add(axis)
   seen = set()
   for row in rows:
     if any(row.get(k) != first.get(k) for k in (row.keys() | first.keys()) - variable):
       raise ValueError(f"read {read} contains conflicting metadata")
-    key = (row["well"], row[axis] if mode.endswith("_spectrum") else None)
+    key = (row["well"], None if axis is None else row[axis])
     if key in seen:
       raise ValueError(f"read {read} contains duplicate data for {key}")
     seen.add(key)
@@ -127,14 +128,12 @@ def _get_result(read: int, rows: List[Dict[str, Any]]) -> ReadResult:
     shared.update(excitation_bandwidth=first["excitation_bandwidth"])
   if mode == "absorbance":
     shared.update(wavelength=first["wavelength"])
-  if mode.endswith("_spectrum"):
-    column = "wavelength"
+  if axis is not None:
     if mode == "fluorescence_spectrum":  # the scanned wavelength is the one that changes
-      column = axis
-      shared[column] = None
+      shared[axis] = None
     spectra: Dict[str, Dict[int, float]] = {}
     for row in rows:
-      spectra.setdefault(row["well"], {})[int(row[column])] = _get_value(row["value"])
+      spectra.setdefault(row["well"], {})[int(row[axis])] = _get_value(row["value"])
     if mode == "absorbance_spectrum":
       return AbsorbanceSpectrumResult(data=spectra, **shared)
     return FluorescenceSpectrumResult(data=spectra, **shared)

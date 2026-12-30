@@ -147,9 +147,12 @@ class TestPumpShutdown(unittest.IsolatedAsyncioTestCase):
   async def test_timer_cancellation_stops_each_pump(self):
     import asyncio
 
-    for cls, args in [(Pump, (5, 60)), (PumpArray, (5, [1], 60))]:
-      device = Mock(spec=cls)
-      task = asyncio.create_task(cls.run_for_duration(device, *args))
+    pump, pump_array = Mock(spec=Pump), Mock(spec=PumpArray)
+    for device, run in [
+      (pump, Pump.run_for_duration(pump, 5, 60)),
+      (pump_array, PumpArray.run_for_duration(pump_array, 5, [1], 60)),
+    ]:
+      task = asyncio.create_task(run)
       await asyncio.sleep(0)
       task.cancel()
       with self.assertRaises(asyncio.CancelledError):

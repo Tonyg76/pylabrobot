@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import socket
 import unittest
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -198,6 +199,11 @@ class DeviceCapabilityTests(unittest.IsolatedAsyncioTestCase):
     """Connect through both a wildcard listener and an explicitly selected interface."""
     for host, target in (("0.0.0.0", "127.0.0.1"), ("127.0.0.2", "127.0.0.2")):
       with self.subTest(host=host):
+        with socket.socket() as probe:
+          try:
+            probe.bind((host, 0))
+          except OSError:
+            self.skipTest(f"this machine has no interface at {host}")
         backend = StatusDevice("incubator-01", "IncubatorSimulator")
         server = DeviceServer(backend, host=host)
         await server.start()

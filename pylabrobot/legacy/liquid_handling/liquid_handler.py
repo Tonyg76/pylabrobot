@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from contextvars import ContextVar
 import inspect
 import json
 import logging
 import unittest.mock
 import warnings
+from contextvars import ContextVar
 from typing import (
   Any,
   Awaitable,
