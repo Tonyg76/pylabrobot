@@ -7,7 +7,7 @@ LiquidHandler to share.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Collection, Literal, Mapping, Sequence, Union
 
 from pylabrobot.legacy.tip_tracker import TipTracker
@@ -39,6 +39,7 @@ class TipPickupIntent:
   tip_spot: TipSpot
   tip: Tip
   channel_tracker: TipTracker
+  track_spot: bool = field(default_factory=does_tip_tracking, init=False)
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,7 @@ class TipDropIntent:
   destination: Union[TipSpot, Trash]
   tip: Tip
   channel_tracker: TipTracker
+  track_spot: bool = field(default_factory=does_tip_tracking, init=False)
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,8 @@ class VolumeTransferIntent:
   tip: Tip
   volume_ul: float
   direction: Literal["aspirate", "dispense"]
+  # An operation must settle under the policy it started with, even across an await.
+  track_volume: bool = field(default_factory=does_volume_tracking, init=False)
 
 
 def queue_tip_pickups(intents: Sequence[TipPickupIntent]) -> None:
@@ -75,7 +79,7 @@ def _stage_pickups(intents: Sequence[TipPickupIntent], touched: list[TipTracker]
   for intent in intents:
     if intent.channel_tracker.has_tip:
       raise RuntimeError(f"Channel {intent.channel} already has a tip")
-    if does_tip_tracking() and not intent.tip_spot.tracker.is_disabled:
+    if intent.track_spot and not intent.tip_spot.tracker.is_disabled:
       intent.tip_spot.tracker.remove_tip(commit=False)
       touched.append(intent.tip_spot.tracker)
     intent.channel_tracker.add_tip(intent.tip, origin=intent.tip_spot, commit=False)
@@ -107,7 +111,7 @@ def _stage_drops(intents: Sequence[TipDropIntent], touched: list[TipTracker]) ->
     intent.channel_tracker.remove_tip(commit=False)
     touched.append(intent.channel_tracker)
     if isinstance(intent.destination, TipSpot):
-      if does_tip_tracking() and not intent.destination.tracker.is_disabled:
+      if intent.track_spot and not intent.destination.tracker.is_disabled:
         intent.destination.tracker.add_tip(intent.tip, origin=None, commit=False)
         touched.append(intent.destination.tracker)
 
@@ -119,13 +123,13 @@ def finalize_tip_ops(
   for intent in intents:
     ok = successes.get(intent.channel, False)
     if isinstance(intent, TipPickupIntent):
-      if does_tip_tracking() and not intent.tip_spot.tracker.is_disabled:
+      if intent.track_spot and not intent.tip_spot.tracker.is_disabled:
         (intent.tip_spot.tracker.commit if ok else intent.tip_spot.tracker.rollback)()
       (intent.channel_tracker.commit if ok else intent.channel_tracker.rollback)()
     else:
       (intent.channel_tracker.commit if ok else intent.channel_tracker.rollback)()
       if isinstance(intent.destination, TipSpot):
-        if does_tip_tracking() and not intent.destination.tracker.is_disabled:
+        if intent.track_spot and not intent.destination.tracker.is_disabled:
           (intent.destination.tracker.commit if ok else intent.destination.tracker.rollback)()
 
 
@@ -135,6 +139,7 @@ def _volume_trackers(intents: Sequence[VolumeTransferIntent]) -> list[VolumeTrac
     dict.fromkeys(
       tracker
       for intent in intents
+      if intent.track_volume
       for tracker in (intent.container.tracker, intent.tip.tracker)
       if not tracker.is_disabled
     )
@@ -143,11 +148,11 @@ def _volume_trackers(intents: Sequence[VolumeTransferIntent]) -> list[VolumeTrac
 
 def queue_volume_transfers(intents: Sequence[VolumeTransferIntent]) -> None:
   """Stage the complete batch or undo every staged change before propagating a refusal."""
-  if not does_volume_tracking():
-    return
   touched: dict[VolumeTracker, None] = {}
   try:
     for intent in intents:
+      if not intent.track_volume:
+        continue
       source, destination = intent.container.tracker, intent.tip.tracker
       if intent.direction == "dispense":
         source, destination = destination, source
@@ -168,8 +173,6 @@ def finalize_volume_ops(
   successes: ChannelSuccesses,
 ) -> None:
   """Settle a shared tracker once, retaining only the transfers that succeeded."""
-  if not does_volume_tracking():
-    return
   completed = [intent for intent in intents if successes.get(intent.channel, False)]
   if len(completed) != len(intents):
     for tracker in _volume_trackers(intents):

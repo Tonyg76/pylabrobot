@@ -49,6 +49,14 @@ class TestResourceStateTips(unittest.TestCase):
     set_tip_tracking(False)
     set_volume_tracking(False)
 
+  def test_tip_setting_change_during_dispatch(self) -> None:
+    spot = _spot()
+    batch = [TipPickupIntent(0, spot, spot.get_tip(), TipTracker(thing="x"))]
+    queue_tip_pickups(batch)
+    set_tip_tracking(False)
+    finalize_tip_ops(batch, {0: False})
+    self.assertTrue(spot.has_tip())
+
   def test_pickup_commit_clears_spot_and_mounts_channel(self) -> None:
     spot = _spot()
     channel = TipTracker(thing="ch0")
@@ -111,6 +119,20 @@ class TestResourceStateVolume(unittest.TestCase):
   def tearDown(self) -> None:
     set_volume_tracking(False)
     set_tip_tracking(False)
+
+  def test_tracking_change_during_dispatch(self) -> None:
+    """Failure still rolls back after a process-wide setting changes."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    well = Well(name="well", size_x=9, size_y=9, size_z=10, max_volume=200)
+    well.tracker.set_volume(100)
+    tip = _tip()
+    ops = [VolumeTransferIntent(0, well, tip, 25, "aspirate")]
+    queue_volume_transfers(ops)
+    with ThreadPoolExecutor() as pool:
+      pool.submit(set_volume_tracking, False).result()
+    finalize_volume_ops(ops, {0: False})
+    self.assertEqual((well.tracker.pending_volume, tip.tracker.pending_volume), (100, 0))
 
   def test_aspirate_commit(self) -> None:
     well = Well(
