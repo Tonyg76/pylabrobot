@@ -81,6 +81,34 @@ def _get_result(read: int, rows: List[Dict[str, Any]]) -> ReadResult:
       raise ValueError(
         f"read {read} holds {row['quantity']} ({row['mode']}): only {_QUANTITIES[mode]} rebuilds"
       )
+  expected = first.get("read_size")
+  if expected is not None and expected != len(rows):
+    raise ValueError(
+      f"read {read} incomplete or duplicated: expected {expected} rows, got {len(rows)}"
+    )
+  variable = {"value", "well", "row", "column"}
+  axis = first.get("scan_axis")
+  if mode == "fluorescence_spectrum":
+    axes = ("excitation_wavelength", "emission_wavelength")
+    if axis is None:
+      varying = [key for key in axes if len({row[key] for row in rows}) > 1]
+      if len(varying) != 1:
+        raise ValueError(f"read {read} has ambiguous fluorescence scan axis")
+      axis = varying[0]
+    if axis not in axes:
+      raise ValueError(f"read {read} has invalid fluorescence scan axis")
+    variable.add(axis)
+  elif mode == "absorbance_spectrum":
+    axis = "wavelength"
+    variable.add(axis)
+  seen = set()
+  for row in rows:
+    if any(row.get(k) != first.get(k) for k in (row.keys() | first.keys()) - variable):
+      raise ValueError(f"read {read} contains conflicting metadata")
+    key = (row["well"], row[axis] if mode.endswith("_spectrum") else None)
+    if key in seen:
+      raise ValueError(f"read {read} contains duplicate data for {key}")
+    seen.add(key)
   shared: Dict[str, Any] = {
     "temperature": first["temperature"],
     "start_timestamp": _get_timestamp(first["start_timestamp"]),
@@ -102,9 +130,7 @@ def _get_result(read: int, rows: List[Dict[str, Any]]) -> ReadResult:
   if mode.endswith("_spectrum"):
     column = "wavelength"
     if mode == "fluorescence_spectrum":  # the scanned wavelength is the one that changes
-      column = "excitation_wavelength"
-      if len({row[column] for row in rows}) == 1:
-        column = "emission_wavelength"
+      column = axis
       shared[column] = None
     spectra: Dict[str, Dict[int, float]] = {}
     for row in rows:
