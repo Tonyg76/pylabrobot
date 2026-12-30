@@ -76,10 +76,12 @@ class Shaker(ResourceHolder, Machine):
     if duration is None:
       return
 
-    await asyncio.sleep(duration)
-    await self.backend.stop_shaking()
-    if self.backend.supports_locking:
-      await self.backend.unlock_plate()
+    try:
+      await asyncio.sleep(duration)
+    finally:
+      await self.backend.stop_shaking()
+      if self.backend.supports_locking:
+        await self.backend.unlock_plate()
 
   @evented_operation("shaker.stop_shaking", _stop_shaking_event_context)
   async def stop_shaking(self, **backend_kwargs):

@@ -29,8 +29,10 @@ class Fan(Machine):
     await self.backend.turn_on(intensity=intensity)
 
     if duration is not None:
-      await asyncio.sleep(duration)
-      await self.backend.turn_off()
+      try:
+        await asyncio.sleep(duration)
+      finally:
+        await self.backend.turn_off()
 
   async def turn_off(self):
     """Turn the fan off, but do not close the connection."""
