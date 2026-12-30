@@ -11,27 +11,32 @@ from pylabrobot.resources.errors import (
 from pylabrobot.resources.liquid import Liquid
 from pylabrobot.serializer import SerializableMixin
 
-_volume_tracking = ContextVar("volume_tracking", default=False)
+_volume_tracking_enabled = False
+_volume_tracking_override: ContextVar[Optional[bool]] = ContextVar(
+  "volume_tracking_override", default=None
+)
 
 
 def set_volume_tracking(enabled: bool):
-  """Set tracking for this context and tasks created in it."""
-  _volume_tracking.set(enabled)
+  """Set tracking for the whole process: every thread, task and notebook cell."""
+  global _volume_tracking_enabled
+  _volume_tracking_enabled = enabled
 
 
 def does_volume_tracking() -> bool:
-  """Return the current context's tracking policy."""
-  return _volume_tracking.get()
+  """Return the process setting, unless the calling context has paused tracking."""
+  override = _volume_tracking_override.get()
+  return _volume_tracking_enabled if override is None else override
 
 
 @contextlib.contextmanager
 def no_volume_tracking():
-  """Temporarily disable tracking in this context."""
-  token = _volume_tracking.set(False)
+  """Temporarily disable tracking in this context only; sibling tasks keep the process setting."""
+  token = _volume_tracking_override.set(False)
   try:
     yield
   finally:
-    _volume_tracking.reset(token)
+    _volume_tracking_override.reset(token)
 
 
 VolumeTrackerCallback = Callable[[], None]

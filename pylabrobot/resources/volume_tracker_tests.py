@@ -1,4 +1,5 @@
 import asyncio
+import threading
 import unittest
 
 from pylabrobot.resources.errors import (
@@ -117,6 +118,38 @@ class TestTrackingContexts(unittest.IsolatedAsyncioTestCase):
     finally:
       release.set()
       await task
+      set_tip_tracking(False)
+      set_volume_tracking(False)
+
+
+class TestTrackingReachesThreads(unittest.TestCase):
+  def test_process_setting_is_seen_by_other_threads(self):
+    """A thread starts with an empty context, and must still see tracking switched on."""
+    seen = []
+    set_tip_tracking(True)
+    set_volume_tracking(True)
+    try:
+      thread = threading.Thread(
+        target=lambda: seen.append((does_tip_tracking(), does_volume_tracking()))
+      )
+      thread.start()
+      thread.join()
+    finally:
+      set_tip_tracking(False)
+      set_volume_tracking(False)
+    self.assertEqual(seen, [(True, True)])
+
+  def test_setting_made_inside_a_task_outlives_it(self):
+    """A notebook cell that awaits runs as a task; what it switches on must stay on."""
+
+    async def switch_on():
+      set_tip_tracking(True)
+      set_volume_tracking(True)
+
+    try:
+      asyncio.run(switch_on())
+      self.assertEqual((does_tip_tracking(), does_volume_tracking()), (True, True))
+    finally:
       set_tip_tracking(False)
       set_volume_tracking(False)
 
