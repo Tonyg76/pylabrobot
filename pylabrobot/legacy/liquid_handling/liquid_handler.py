@@ -341,12 +341,14 @@ def _check_tip_racks_available(resources: Sequence[TipSpot], action: str) -> Non
       raise ValueError(f"Cannot {action} {rack.name!r}: it is not available for tip handling.")
 
 
-def _cancel_head96_volumes(tips: Sequence[Tip | None], containers: Sequence[Container]) -> None:
+def _cancel_head96_volumes(
+  tips: Sequence[Tip | None], containers: Sequence[Container], track_volumes: bool
+) -> None:
   """Invalidate tracked volumes only for positions with a mounted tip."""
   for index, tip in enumerate(tips):
     if tip is None:
       continue
-    if not does_volume_tracking():
+    if not track_volumes:
       tip.tracker.rollback()
       continue
     tip.tracker.mark_unknown()
@@ -794,6 +796,7 @@ class LiquidHandler(Resource, Machine):
 
       NoTipError: If a spot does not have a tip.
     """
+    track_tips = does_tip_tracking()
 
     self._log_command(
       "pick_up_tips",
@@ -855,12 +858,12 @@ class LiquidHandler(Resource, Machine):
       for channel, op in zip(use_channels, pickups):
         if self.head[channel].has_tip:
           raise HasTipError("Channel has tip")
-        if does_tip_tracking() and not op.resource.tracker.is_disabled:
+        if track_tips and not op.resource.tracker.is_disabled:
           op.resource.tracker.remove_tip()
         self.head[channel].add_tip(op.tip, origin=op.resource, commit=False)
     except Exception:
       for channel, op in zip(use_channels, pickups):
-        if does_tip_tracking() and not op.resource.tracker.is_disabled:
+        if track_tips and not op.resource.tracker.is_disabled:
           op.resource.tracker.rollback()
         self.head[channel].rollback()
       raise
@@ -886,7 +889,7 @@ class LiquidHandler(Resource, Machine):
 
     # commit or rollback the state trackers
     for channel, op, success in zip(use_channels, pickups, successes):
-      if does_tip_tracking() and not op.resource.tracker.is_disabled:
+      if track_tips and not op.resource.tracker.is_disabled:
         (op.resource.tracker.commit if success else op.resource.tracker.rollback)()
       (self.head[channel].commit if success else self.head[channel].rollback)()
 
@@ -952,6 +955,7 @@ class LiquidHandler(Resource, Machine):
 
       HasTipError: If a spot already has a tip.
     """
+    track_tips = does_tip_tracking()
 
     self._log_command(
       "drop_tips",
@@ -1007,20 +1011,12 @@ class LiquidHandler(Resource, Machine):
     # back changes already queued for earlier channels before the backend is called.
     try:
       for channel, op in zip(use_channels, drops):
-        if (
-          does_tip_tracking()
-          and isinstance(op.resource, TipSpot)
-          and not op.resource.tracker.is_disabled
-        ):
+        if track_tips and isinstance(op.resource, TipSpot) and not op.resource.tracker.is_disabled:
           op.resource.tracker.add_tip(op.tip, commit=False)
         self.head[channel].remove_tip()
     except Exception:
       for channel, op in zip(use_channels, drops):
-        if (
-          does_tip_tracking()
-          and isinstance(op.resource, TipSpot)
-          and not op.resource.tracker.is_disabled
-        ):
+        if track_tips and isinstance(op.resource, TipSpot) and not op.resource.tracker.is_disabled:
           op.resource.tracker.rollback()
         self.head[channel].rollback()
       raise
@@ -1046,11 +1042,7 @@ class LiquidHandler(Resource, Machine):
 
     # commit or rollback the state trackers
     for channel, op, success in zip(use_channels, drops, successes):
-      if (
-        does_tip_tracking()
-        and isinstance(op.resource, TipSpot)
-        and not op.resource.tracker.is_disabled
-      ):
+      if track_tips and isinstance(op.resource, TipSpot) and not op.resource.tracker.is_disabled:
         (op.resource.tracker.commit if success else op.resource.tracker.rollback)()
       (self.head[channel].commit if success else self.head[channel].rollback)()
 
@@ -1812,6 +1804,7 @@ class LiquidHandler(Resource, Machine):
         :attr:`default_offset_head96`.
       backend_kwargs: Additional keyword arguments for the backend, optional.
     """
+    track_tips = does_tip_tracking()
 
     offset = self.default_offset_head96 + offset
 
@@ -1839,7 +1832,7 @@ class LiquidHandler(Resource, Machine):
       # channels before any backend command is sent.
       tips: List[Optional[Tip]] = []
       for i, tip_spot in enumerate(tip_rack.get_all_items()):
-        if not does_tip_tracking() and self.head96[i].has_tip:
+        if not track_tips and self.head96[i].has_tip:
           self.head96[i].remove_tip()
         # only add tips where there is one present.
         # it's possible only some tips are present in the tip rack.
@@ -1848,7 +1841,7 @@ class LiquidHandler(Resource, Machine):
           tips.append(tip_spot.get_tip())
         else:
           tips.append(None)
-        if does_tip_tracking() and not tip_spot.tracker.is_disabled and tip_spot.has_tip():
+        if track_tips and not tip_spot.tracker.is_disabled and tip_spot.has_tip():
           tip_spot.tracker.remove_tip()
 
       pickup_operation = PickupTipRack(resource=tip_rack, offset=offset, tips=tips)
@@ -1857,13 +1850,13 @@ class LiquidHandler(Resource, Machine):
       if isinstance(error, asyncio.CancelledError):
         self._head96_uncertain = True
       for i, tip_spot in enumerate(tip_rack.get_all_items()):
-        if does_tip_tracking() and not tip_spot.tracker.is_disabled:
+        if track_tips and not tip_spot.tracker.is_disabled:
           tip_spot.tracker.rollback()
         self.head96[i].rollback()
       raise
     else:
       for i, tip_spot in enumerate(tip_rack.get_all_items()):
-        if does_tip_tracking() and not tip_spot.tracker.is_disabled:
+        if track_tips and not tip_spot.tracker.is_disabled:
           tip_spot.tracker.commit()
         self.head96[i].commit()
 
@@ -1895,6 +1888,8 @@ class LiquidHandler(Resource, Machine):
         volume.
       backend_kwargs: Additional keyword arguments for the backend, optional.
     """
+    track_tips = does_tip_tracking()
+    track_volumes = does_volume_tracking()
 
     offset = self.default_offset_head96 + offset
 
@@ -1927,14 +1922,12 @@ class LiquidHandler(Resource, Machine):
         if not self.head96[i].has_tip:
           continue
         tip = self.head96[i].get_tip()
-        if (
-          tip.tracker.get_used_volume() > 0 and not allow_nonzero_volume and does_volume_tracking()
-        ):
+        if tip.tracker.get_used_volume() > 0 and not allow_nonzero_volume and track_volumes:
           error = f"Cannot drop tip with volume {tip.tracker.get_used_volume()} on channel {i}"
           raise RuntimeError(error)
         if isinstance(resource, TipRack):
           tip_spot = resource.get_item(i)
-          if does_tip_tracking() and not tip_spot.tracker.is_disabled:
+          if track_tips and not tip_spot.tracker.is_disabled:
             tip_spot.tracker.add_tip(tip, commit=False)
         self.head96[i].remove_tip()
 
@@ -1946,7 +1939,7 @@ class LiquidHandler(Resource, Machine):
       for i in range(96):
         if isinstance(resource, TipRack):
           tip_spot = resource.get_item(i)
-          if does_tip_tracking() and not tip_spot.tracker.is_disabled:
+          if track_tips and not tip_spot.tracker.is_disabled:
             tip_spot.tracker.rollback()
         self.head96[i].rollback()
       raise
@@ -1954,7 +1947,7 @@ class LiquidHandler(Resource, Machine):
       for i in range(96):
         if isinstance(resource, TipRack):
           tip_spot = resource.get_item(i)
-          if does_tip_tracking() and not tip_spot.tracker.is_disabled:
+          if track_tips and not tip_spot.tracker.is_disabled:
             tip_spot.tracker.commit()
         self.head96[i].commit()
 
@@ -2084,6 +2077,7 @@ class LiquidHandler(Resource, Machine):
       mix: A mix operation to perform after the aspiration, optional.
       backend_kwargs: Additional keyword arguments for the backend, optional.
     """
+    track_volumes = does_volume_tracking()
 
     offset = self.default_offset_head96 + offset
 
@@ -2181,7 +2175,7 @@ class LiquidHandler(Resource, Machine):
           if tip is None:
             continue
 
-          if does_volume_tracking():
+          if track_volumes:
             if not container.tracker.is_disabled:
               container.tracker.remove_liquid(volume=volume)
             tip.tracker.add_liquid(volume=volume)
@@ -2190,21 +2184,21 @@ class LiquidHandler(Resource, Machine):
           if tip is None:
             continue
 
-          if does_volume_tracking():
+          if track_volumes:
             if not well.tracker.is_disabled:
               well.tracker.remove_liquid(volume=volume)
             tip.tracker.add_liquid(volume=volume)
 
       await self.backend.aspirate96(aspiration=aspiration, **backend_kwargs)
     except asyncio.CancelledError:
-      _cancel_head96_volumes(tips, containers)
+      _cancel_head96_volumes(tips, containers, track_volumes)
       raise
     except Exception:
       for tip in tips:
         if tip is not None:
           tip.tracker.rollback()
       for container in containers:
-        if does_volume_tracking() and not container.tracker.is_disabled:
+        if track_volumes and not container.tracker.is_disabled:
           container.tracker.rollback()
       raise
     else:
@@ -2212,7 +2206,7 @@ class LiquidHandler(Resource, Machine):
         if tip is not None:
           tip.tracker.commit()
       for container in containers:
-        if does_volume_tracking() and not container.tracker.is_disabled:
+        if track_volumes and not container.tracker.is_disabled:
           container.tracker.commit()
 
   async def dispense96(
@@ -2243,6 +2237,7 @@ class LiquidHandler(Resource, Machine):
       mix: If provided, the tip will mix after dispensing.
       backend_kwargs: Additional keyword arguments for the backend, optional.
     """
+    track_volumes = does_volume_tracking()
 
     offset = self.default_offset_head96 + offset
 
@@ -2341,33 +2336,33 @@ class LiquidHandler(Resource, Machine):
         if tip is None:
           continue
 
-        if does_volume_tracking():
+        if track_volumes:
           tip.tracker.remove_liquid(volume=volume)
         elif tip.tracker.get_used_volume() <= volume:
           tip.tracker.remove_liquid(volume=min(tip.tracker.get_used_volume(), volume))
 
       if len(containers) == 1:
         container = containers[0]
-        if not container.tracker.is_disabled and does_volume_tracking():
+        if not container.tracker.is_disabled and track_volumes:
           container.tracker.add_liquid(volume=len([t for t in tips if t is not None]) * volume)
       else:
         for well, tip in zip(containers, tips):
           if tip is None:
             continue
 
-          if not well.tracker.is_disabled and does_volume_tracking():
+          if not well.tracker.is_disabled and track_volumes:
             well.tracker.add_liquid(volume=volume)
 
       await self.backend.dispense96(dispense=dispense, **backend_kwargs)
     except asyncio.CancelledError:
-      _cancel_head96_volumes(tips, containers)
+      _cancel_head96_volumes(tips, containers, track_volumes)
       raise
     except Exception:
       for tip in tips:
         if tip is not None:
           tip.tracker.rollback()
       for container in containers:
-        if does_volume_tracking() and not container.tracker.is_disabled:
+        if track_volumes and not container.tracker.is_disabled:
           container.tracker.rollback()
       raise
     else:
@@ -2375,7 +2370,7 @@ class LiquidHandler(Resource, Machine):
         if tip is not None:
           tip.tracker.commit()
       for container in containers:
-        if does_volume_tracking() and not container.tracker.is_disabled:
+        if track_volumes and not container.tracker.is_disabled:
           container.tracker.commit()
 
   async def stamp(

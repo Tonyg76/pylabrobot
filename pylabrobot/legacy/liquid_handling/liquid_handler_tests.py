@@ -1739,6 +1739,22 @@ class TestLiquidHandlerVolumeTracking(unittest.IsolatedAsyncioTestCase):
           tracker.set_volume(10)
           self.assertEqual(tracker.get_used_volume(), 10)
 
+  async def test_head96_settles_under_starting_policy(self):
+    """A settings change on another thread must not strand pending changes."""
+    await self.lh.pick_up_tips96(self.tip_rack)
+    for well in self.plate.get_all_items():
+      well.tracker.set_volume(50)
+
+    async def change_policy(**kwargs):
+      await asyncio.to_thread(set_volume_tracking, False)
+
+    self.backend.aspirate96.side_effect = change_policy
+    try:
+      await self.lh.aspirate96(self.plate, volume=5)
+      self.assertEqual(self.plate.get_item(0).tracker.volume, 45)
+    finally:
+      set_volume_tracking(True)
+
   async def test_cancelled_head96_requires_reconciliation(self):
     """A cancelled plate operation leaves both tips and wells uncertain."""
     await self.lh.pick_up_tips96(self.tip_rack)
