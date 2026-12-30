@@ -1,6 +1,6 @@
 import contextlib
-import sys
 import warnings
+from contextvars import ContextVar
 from typing import Callable, List, Optional, Tuple
 
 from pylabrobot.resources.errors import (
@@ -10,26 +10,27 @@ from pylabrobot.resources.errors import (
 from pylabrobot.resources.liquid import Liquid
 from pylabrobot.serializer import SerializableMixin
 
-this = sys.modules[__name__]
-this.volume_tracking_enabled = False  # type: ignore
+_volume_tracking = ContextVar("volume_tracking", default=False)
 
 
 def set_volume_tracking(enabled: bool):
-  this.volume_tracking_enabled = enabled  # type: ignore
+  """Set tracking for this context and tasks created in it."""
+  _volume_tracking.set(enabled)
 
 
 def does_volume_tracking() -> bool:
-  return this.volume_tracking_enabled  # type: ignore
+  """Return the current context's tracking policy."""
+  return _volume_tracking.get()
 
 
 @contextlib.contextmanager
 def no_volume_tracking():
-  old_value = this.volume_tracking_enabled
-  this.volume_tracking_enabled = False  # type: ignore
+  """Temporarily disable tracking in this context."""
+  token = _volume_tracking.set(False)
   try:
     yield
   finally:
-    this.volume_tracking_enabled = old_value  # type: ignore
+    _volume_tracking.reset(token)
 
 
 VolumeTrackerCallback = Callable[[], None]
