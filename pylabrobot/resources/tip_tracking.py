@@ -1,23 +1,24 @@
 import contextlib
-import sys
+from contextvars import ContextVar
 
-this = sys.modules[__name__]
-this.tip_tracking_enabled = False  # type: ignore
+_tip_tracking = ContextVar("tip_tracking", default=False)
 
 
 def set_tip_tracking(enabled: bool):
-  this.tip_tracking_enabled = enabled  # type: ignore
+  """Set tracking for this context and tasks created in it."""
+  _tip_tracking.set(enabled)
 
 
 def does_tip_tracking() -> bool:
-  return this.tip_tracking_enabled  # type: ignore
+  """Return the current context's tracking policy."""
+  return _tip_tracking.get()
 
 
 @contextlib.contextmanager
 def no_tip_tracking():
-  old_value = this.tip_tracking_enabled
-  this.tip_tracking_enabled = False  # type: ignore
+  """Temporarily disable tracking in this context."""
+  token = _tip_tracking.set(False)
   try:
     yield
   finally:
-    this.tip_tracking_enabled = old_value  # type: ignore
+    _tip_tracking.reset(token)
