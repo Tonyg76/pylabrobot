@@ -16,7 +16,7 @@ from pylabrobot.resources.tip import Tip
 from pylabrobot.resources.tip_rack import TipSpot
 from pylabrobot.resources.tip_tracking import does_tip_tracking
 from pylabrobot.resources.trash import Trash
-from pylabrobot.resources.volume_tracker import does_volume_tracking
+from pylabrobot.resources.volume_tracker import VolumeTracker, does_volume_tracking
 
 ChannelSuccesses = Mapping[int, bool]
 
@@ -101,31 +101,51 @@ def finalize_tip_ops(
           (intent.destination.tracker.commit if ok else intent.destination.tracker.rollback)()
 
 
+def _volume_trackers(intents: Sequence[VolumeTransferIntent]) -> list[VolumeTracker]:
+  """Return each enabled tracker once, including a trough shared by multiple probes."""
+  return list(
+    dict.fromkeys(
+      tracker
+      for intent in intents
+      for tracker in (intent.container.tracker, intent.tip.tracker)
+      if not tracker.is_disabled
+    )
+  )
+
+
 def queue_volume_transfers(intents: Sequence[VolumeTransferIntent]) -> None:
+  """Stage the complete batch or undo every staged change before propagating a refusal."""
   if not does_volume_tracking():
     return
-  for intent in intents:
-    if intent.direction == "aspirate":
-      if not intent.container.tracker.is_disabled:
-        intent.container.tracker.remove_liquid(intent.volume_ul)
-      if not intent.tip.tracker.is_disabled:
-        intent.tip.tracker.add_liquid(intent.volume_ul)
-    else:
-      if not intent.tip.tracker.is_disabled:
-        intent.tip.tracker.remove_liquid(intent.volume_ul)
-      if not intent.container.tracker.is_disabled:
-        intent.container.tracker.add_liquid(intent.volume_ul)
+  touched: dict[VolumeTracker, None] = {}
+  try:
+    for intent in intents:
+      source, destination = intent.container.tracker, intent.tip.tracker
+      if intent.direction == "dispense":
+        source, destination = destination, source
+      if not source.is_disabled:
+        touched[source] = None
+        source.remove_liquid(intent.volume_ul)
+      if not destination.is_disabled:
+        touched[destination] = None
+        destination.add_liquid(intent.volume_ul)
+  except BaseException:
+    for tracker in touched:
+      tracker.rollback()
+    raise
 
 
 def finalize_volume_ops(
   intents: Sequence[VolumeTransferIntent],
   successes: ChannelSuccesses,
 ) -> None:
+  """Settle a shared tracker once, retaining only the transfers that succeeded."""
   if not does_volume_tracking():
     return
-  for intent in intents:
-    ok = successes.get(intent.channel, False)
-    if not intent.container.tracker.is_disabled:
-      (intent.container.tracker.commit if ok else intent.container.tracker.rollback)()
-    if not intent.tip.tracker.is_disabled:
-      (intent.tip.tracker.commit if ok else intent.tip.tracker.rollback)()
+  completed = [intent for intent in intents if successes.get(intent.channel, False)]
+  if len(completed) != len(intents):
+    for tracker in _volume_trackers(intents):
+      tracker.rollback()
+    queue_volume_transfers(completed)
+  for tracker in _volume_trackers(completed):
+    tracker.commit()
