@@ -7,7 +7,13 @@ from io import IOBase
 from typing import Collection, Iterator, Optional, cast
 
 from pylabrobot.events import emit_event
-from pylabrobot.io.capture import CaptureReader, Command, capturer, get_capture_or_validation_active
+from pylabrobot.io.capture import (
+  CaptureReader,
+  Command,
+  capturer,
+  get_capture_or_validation_active,
+  require_live_io,
+)
 from pylabrobot.io.errors import ValidationError
 from pylabrobot.io.validation_utils import LOG_LEVEL_IO, align_sequences
 
@@ -110,7 +116,7 @@ class Serial(IOBase):
     if not self._port and not (self._vid and self._pid):
       raise ValueError("Must specify either port or vid and pid.")
 
-    if get_capture_or_validation_active():
+    if get_capture_or_validation_active() and not isinstance(self, SerialValidator):
       raise RuntimeError("Cannot create a new Serial object while capture or validation is active")
 
   @property
@@ -177,6 +183,7 @@ class Serial(IOBase):
     instance and `self._port` is updated to the resolved port path.
     """
 
+    require_live_io()
     if not HAS_SERIAL:
       raise RuntimeError(
         "pyserial is not installed. Install with: pip install pylabrobot[serial]. "
@@ -299,6 +306,7 @@ class Serial(IOBase):
         frame.
     """
 
+    require_live_io()
     loop = asyncio.get_running_loop()
     if self._executor is None or self._ser is None:
       raise RuntimeError(f"Call setup() first for device '{self.human_readable_device_name}'.")
@@ -323,6 +331,7 @@ class Serial(IOBase):
   async def read(self, num_bytes: int = 1) -> bytes:
     """Read data from the serial device."""
 
+    require_live_io()
     loop = asyncio.get_running_loop()
     if self._executor is None or self._ser is None:
       raise RuntimeError(f"Call setup() first for device '{self.human_readable_device_name}'.")
@@ -345,6 +354,7 @@ class Serial(IOBase):
   async def readline(self) -> bytes:  # type: ignore # very dumb it's reading from pyserial
     """Read a line from the serial device."""
 
+    require_live_io()
     loop = asyncio.get_running_loop()
     if self._executor is None or self._ser is None:
       raise RuntimeError(f"Call setup() first for device '{self.human_readable_device_name}'.")
@@ -367,6 +377,7 @@ class Serial(IOBase):
   async def send_break(self, duration: float):
     """Send a break condition for the specified duration."""
 
+    require_live_io()
     loop = asyncio.get_running_loop()
     if self._executor is None or self._ser is None:
       raise RuntimeError(f"Call setup() first for device '{self.human_readable_device_name}'.")
@@ -381,6 +392,7 @@ class Serial(IOBase):
     capturer.record(SerialCommand(device_id=self.port, action="send_break", data=str(duration)))
 
   async def reset_input_buffer(self):
+    require_live_io()
     loop = asyncio.get_running_loop()
     if self._executor is None or self._ser is None:
       raise RuntimeError(f"Call setup() first for device '{self.human_readable_device_name}'.")
@@ -389,6 +401,7 @@ class Serial(IOBase):
     capturer.record(SerialCommand(device_id=self.port, action="reset_input_buffer", data=""))
 
   async def reset_output_buffer(self):
+    require_live_io()
     loop = asyncio.get_running_loop()
     if self._executor is None or self._ser is None:
       raise RuntimeError(f"Call setup() first for device '{self.human_readable_device_name}'.")
@@ -399,6 +412,7 @@ class Serial(IOBase):
   @property
   def dtr(self) -> bool:
     """Get the DTR (Data Terminal Ready) status."""
+    require_live_io()
     assert self._ser is not None and self._port is not None, "forgot to call setup?"
     value = self._ser.dtr
     capturer.record(SerialCommand(device_id=self._port, action="get_dtr", data=str(value)))
@@ -407,6 +421,7 @@ class Serial(IOBase):
   @dtr.setter
   def dtr(self, value: bool):
     """Set the DTR (Data Terminal Ready) status."""
+    require_live_io()
     assert self._ser is not None and self._port is not None, "forgot to call setup?"
     logger.log(LOG_LEVEL_IO, "[%s] set DTR %s", self._port, value)
     capturer.record(SerialCommand(device_id=self._port, action="set_dtr", data=str(value)))
@@ -415,6 +430,7 @@ class Serial(IOBase):
   @property
   def rts(self) -> bool:
     """Get the RTS (Request To Send) status."""
+    require_live_io()
     assert self._ser is not None and self._port is not None, "forgot to call setup?"
     value = self._ser.rts
     capturer.record(SerialCommand(device_id=self._port, action="get_rts", data=str(value)))
@@ -423,6 +439,7 @@ class Serial(IOBase):
   @rts.setter
   def rts(self, value: bool):
     """Set the RTS (Request To Send) status."""
+    require_live_io()
     assert self._ser is not None and self._port is not None, "forgot to call setup?"
     logger.log(LOG_LEVEL_IO, "[%s] set RTS %s", self._port, value)
     capturer.record(SerialCommand(device_id=self._port, action="set_rts", data=str(value)))

@@ -41,7 +41,13 @@ except ImportError as e:
   HAS_PYUSB = False
   _PYUSB_ERROR = e
 
-from pylabrobot.io.capture import CaptureReader, Command, capturer, get_capture_or_validation_active
+from pylabrobot.io.capture import (
+  CaptureReader,
+  Command,
+  capturer,
+  get_capture_or_validation_active,
+  require_live_io,
+)
 from pylabrobot.io.errors import ValidationError
 from pylabrobot.io.validation_utils import LOG_LEVEL_IO, align_sequences
 
@@ -431,7 +437,7 @@ class FTDI(IOBase):
     self._pending_read: Optional["asyncio.Future"] = None
     self._detached_kernel_driver: Optional[Tuple[int, int, int]] = None
 
-    if get_capture_or_validation_active():
+    if get_capture_or_validation_active() and not isinstance(self, FTDIValidator):
       raise RuntimeError(
         f"Cannot create a new FTDI object for '{self.human_readable_device_name}' while capture or validation is active"
       )
@@ -751,6 +757,7 @@ class FTDI(IOBase):
 
   async def setup(self):
     """Initialize the FTDI device connection with device resolution."""
+    require_live_io()
     if self._executor is None:
       self._executor = ThreadPoolExecutor(max_workers=1)
     loop = asyncio.get_running_loop()
@@ -796,6 +803,7 @@ class FTDI(IOBase):
     return self._device_id
 
   async def set_baudrate(self, baudrate: int):
+    require_live_io()
     loop = asyncio.get_running_loop()
     if self.ftdi_library == "d2xx":
       await loop.run_in_executor(self._executor, lambda: self._d2xx.set_baudrate(baudrate=baudrate))
@@ -807,6 +815,7 @@ class FTDI(IOBase):
     )
 
   async def set_rts(self, level: bool):
+    require_live_io()
     loop = asyncio.get_running_loop()
     if self.ftdi_library == "d2xx":
       await loop.run_in_executor(self._executor, lambda: self._d2xx.set_rts(level=level))
@@ -816,6 +825,7 @@ class FTDI(IOBase):
     capturer.record(FTDICommand(device_id=self.device_id, action="set_rts", data=str(level)))
 
   async def set_dtr(self, level: bool):
+    require_live_io()
     loop = asyncio.get_running_loop()
     if self.ftdi_library == "d2xx":
       await loop.run_in_executor(self._executor, lambda: self._d2xx.set_dtr(level=level))
@@ -825,6 +835,7 @@ class FTDI(IOBase):
     capturer.record(FTDICommand(device_id=self.device_id, action="set_dtr", data=str(level)))
 
   async def usb_reset(self):
+    require_live_io()
     loop = asyncio.get_running_loop()
     if self.ftdi_library == "d2xx":
       await loop.run_in_executor(self._executor, self._d2xx.reset)
@@ -835,6 +846,7 @@ class FTDI(IOBase):
     capturer.record(FTDICommand(device_id=self.device_id, action="usb_reset", data=""))
 
   async def set_latency_timer(self, latency: int):
+    require_live_io()
     loop = asyncio.get_running_loop()
     if self.ftdi_library == "d2xx":
       await loop.run_in_executor(
@@ -850,6 +862,7 @@ class FTDI(IOBase):
     )
 
   async def set_line_property(self, bits: int, stopbits: int, parity: int):
+    require_live_io()
     loop = asyncio.get_running_loop()
     if self.ftdi_library == "d2xx":
       await loop.run_in_executor(
@@ -870,6 +883,7 @@ class FTDI(IOBase):
     )
 
   async def set_flowctrl(self, flowctrl: int):
+    require_live_io()
     loop = asyncio.get_running_loop()
     if self.ftdi_library == "d2xx":
       await loop.run_in_executor(self._executor, lambda: self._d2xx.set_flowctrl(flowctrl=flowctrl))
@@ -883,6 +897,7 @@ class FTDI(IOBase):
     )
 
   async def usb_purge_rx_buffer(self):
+    require_live_io()
     loop = asyncio.get_running_loop()
     if self.ftdi_library == "d2xx":
       await loop.run_in_executor(self._executor, lambda: self._d2xx.purge(mask=_FT_PURGE_RX))
@@ -895,6 +910,7 @@ class FTDI(IOBase):
     capturer.record(FTDICommand(device_id=self.device_id, action="usb_purge_rx_buffer", data=""))
 
   async def usb_purge_tx_buffer(self):
+    require_live_io()
     loop = asyncio.get_running_loop()
     if self.ftdi_library == "d2xx":
       await loop.run_in_executor(self._executor, lambda: self._d2xx.purge(mask=_FT_PURGE_TX))
@@ -906,6 +922,7 @@ class FTDI(IOBase):
     capturer.record(FTDICommand(device_id=self.device_id, action="usb_purge_tx_buffer", data=""))
 
   async def poll_modem_status(self) -> int:
+    require_live_io()
     loop = asyncio.get_running_loop()
     if self.ftdi_library == "d2xx":
       value = await loop.run_in_executor(self._executor, self._d2xx.poll_modem_status)
@@ -922,6 +939,7 @@ class FTDI(IOBase):
     return value
 
   async def request_serial(self) -> str:
+    require_live_io()
     return self.device_id
 
   async def stop(self):
@@ -994,6 +1012,7 @@ class FTDI(IOBase):
 
   async def write(self, data: bytes) -> int:
     """Write data to the device. Returns the number of bytes written."""
+    require_live_io()
     logger.log(LOG_LEVEL_IO, "[%s] write %s", self._device_id, data)
     capturer.record(FTDICommand(device_id=self.device_id, action="write", data=data.hex()))
     loop = asyncio.get_running_loop()
@@ -1013,6 +1032,7 @@ class FTDI(IOBase):
     return bytes_written
 
   async def read(self, num_bytes: int = 1) -> bytes:
+    require_live_io()
     if not self._unread:
       pending = self._pending_read
       if pending is None or pending.done():
@@ -1060,6 +1080,7 @@ class FTDI(IOBase):
       ValueError: if `terminator` is empty.
       TimeoutError: if no complete line arrives within `timeout`.
     """
+    require_live_io()
     if not terminator:
       raise ValueError("terminator must be at least one byte")
     loop = asyncio.get_running_loop()

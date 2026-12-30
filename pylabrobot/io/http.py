@@ -38,6 +38,7 @@ from pylabrobot.io.capture import (
   Command,
   capturer,
   get_capture_or_validation_active,
+  require_live_io,
 )
 from pylabrobot.io.errors import ValidationError
 from pylabrobot.io.validation_utils import LOG_LEVEL_IO, align_sequences
@@ -154,7 +155,7 @@ class HTTP:
     headers: Optional[Mapping[str, str]] = None,
     timeout: float = 30.0,
   ):
-    if get_capture_or_validation_active():
+    if get_capture_or_validation_active() and not isinstance(self, HTTPValidator):
       raise RuntimeError("Cannot create a new HTTP object while capture or validation is active")
     if timeout <= 0:
       raise ValueError("timeout must be greater than zero")
@@ -186,6 +187,7 @@ class HTTP:
     return self._request_lock
 
   async def setup(self) -> None:
+    require_live_io()
     if self._executor is None:
       self._executor = ThreadPoolExecutor(max_workers=1)
     if self._request_lock is None:
@@ -232,6 +234,7 @@ class HTTP:
     data: Optional[Dict[str, Any]] = None,
   ) -> Dict[str, Any]:
     """Send a JSON request and return the decoded JSON object, raising on non-2xx."""
+    require_live_io()
     if self._executor is None:
       raise RuntimeError(
         f"HTTP transport for '{self.human_readable_device_name}' is not set up; call setup() first"
@@ -327,6 +330,7 @@ class HTTP:
     Requests are ordered with JSON requests on the same transport. No requests are retried.
     Authentication headers are excluded from logs and captures.
     """
+    require_live_io()
     if self._executor is None:
       raise RuntimeError(
         f"HTTP transport for '{self.human_readable_device_name}' is not set up; call setup() first"

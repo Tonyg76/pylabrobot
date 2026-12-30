@@ -3,7 +3,13 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from typing import Optional, cast
 
-from pylabrobot.io.capture import CaptureReader, Command, capturer, get_capture_or_validation_active
+from pylabrobot.io.capture import (
+  CaptureReader,
+  Command,
+  capturer,
+  get_capture_or_validation_active,
+  require_live_io,
+)
 from pylabrobot.io.errors import ValidationError
 from pylabrobot.io.io import IOBase
 from pylabrobot.io.validation_utils import LOG_LEVEL_IO, align_sequences
@@ -41,7 +47,7 @@ class HID(IOBase):
     self._unique_id = f"{vid}:{pid}:{serial_number}"
     self._executor: Optional[ThreadPoolExecutor] = None
 
-    if get_capture_or_validation_active():
+    if get_capture_or_validation_active() and not isinstance(self, HIDValidator):
       raise RuntimeError("Cannot create a new HID object while capture or validation is active")
 
   def _setup_sync(self) -> None:
@@ -100,6 +106,7 @@ class HID(IOBase):
     Sets up the HID device by enumerating connected devices, matching the specified
     VID, PID, and optional serial number, and opening a connection to the device.
     """
+    require_live_io()
     if not USE_HID:
       raise RuntimeError(
         "hid is not installed. Install with: pip install pylabrobot[hid]. "
@@ -167,6 +174,7 @@ class HID(IOBase):
       data: The data to write.
       report_id: The report ID to use for the write operation. Defaults to b'\x00'.
     """
+    require_live_io()
     loop = asyncio.get_running_loop()
     write_data = report_id + data
 
@@ -190,6 +198,7 @@ class HID(IOBase):
     Pass only the report payload in ``data``. Unnumbered reports use ID zero,
     just like :meth:`write`. Device calls run on the transport's owning thread.
     """
+    require_live_io()
     if len(report_id) != 1:
       raise ValueError("report_id must contain exactly one byte")
     if self._executor is None:
@@ -212,6 +221,7 @@ class HID(IOBase):
     return written
 
   async def read(self, size: int, timeout: int) -> bytes:
+    require_live_io()
     loop = asyncio.get_running_loop()
 
     def _read():

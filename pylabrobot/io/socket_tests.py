@@ -185,3 +185,24 @@ class SocketSourceIPTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+class TestReadFraming(unittest.IsolatedAsyncioTestCase):
+  async def test_partial_timeout_is_not_eof(self):
+    io = Socket("test", "memory", 0)
+    io._reader = asyncio.StreamReader()
+    io._reader.feed_data(b"partial")
+    with self.assertRaises(TimeoutError):
+      await io.read_until_eof(timeout=0.01)
+
+  async def test_validator_requires_exact_length(self):
+    from pylabrobot.io.errors import ValidationError
+    from pylabrobot.io.socket import SocketValidator
+
+    reader = Mock()
+    io = SocketValidator(reader, "test", "memory", 0)
+    reader.next_command.return_value = dict(
+      device_id=io._unique_id, action="read_exact", data="4142", module="socket"
+    )
+    with self.assertRaises(ValidationError):
+      await io.read_exact(10)

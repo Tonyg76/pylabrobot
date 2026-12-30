@@ -8,6 +8,15 @@ from pylabrobot.__version__ import __version__
 from pylabrobot.io.errors import ValidationError
 
 _capture_or_validation_active = False
+_live_io_attempted = False
+
+
+def require_live_io() -> None:
+  """Reject live transport operations while a replay is active."""
+  global _live_io_attempted
+  if _capture_or_validation_active and not capturer.capture_active:
+    _live_io_attempted = True
+    raise ValidationError("Live I/O blocked during validation. Use a replay validator.")
 
 
 def get_capture_or_validation_active() -> bool:
@@ -93,7 +102,8 @@ class CaptureReader:
     self._command_idx = 0
 
   def start(self):
-    global _capture_or_validation_active
+    global _capture_or_validation_active, _live_io_attempted
+    _live_io_attempted = False
     _capture_or_validation_active = True
 
   def next_command(self) -> dict:
@@ -110,6 +120,8 @@ class CaptureReader:
     """
     global _capture_or_validation_active
     try:
+      if _live_io_attempted:
+        raise ValidationError("Live I/O was attempted during validation")
       if self._command_idx < len(self.commands):
         left = len(self.commands) - self._command_idx
         next_command = self.commands[self._command_idx]
@@ -124,8 +136,7 @@ class CaptureReader:
   def reset(self):
     self._command_idx = 0
 
-    global _capture_or_validation_active
-    _capture_or_validation_active = True
+    self.start()
 
 
 capturer = _CaptureWriter()
@@ -137,6 +148,8 @@ def start_capture(fp: Union[Path, str] = Path("./validation")):
     fp = Path(fp)
   if fp.is_dir():
     raise ValueError("Path is a directory, please provide a file path.")
+  if get_capture_or_validation_active():
+    raise RuntimeError("Capture or validation already active")
   capturer.start(fp)
 
 

@@ -6,7 +6,12 @@ import shutil
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional, Sequence
 
-from pylabrobot.io.capture import Command, capturer, get_capture_or_validation_active
+from pylabrobot.io.capture import (
+  Command,
+  capturer,
+  get_capture_or_validation_active,
+  require_live_io,
+)
 from pylabrobot.io.errors import ValidationError
 from pylabrobot.io.validation_utils import LOG_LEVEL_IO
 from pylabrobot.serializer import SerializableMixin
@@ -101,6 +106,7 @@ class CommandLineTransport(SerializableMixin):
     Raises:
       FileNotFoundError: If the executable cannot be resolved.
     """
+    require_live_io()
     if self._is_setup:
       return
     resolved = shutil.which(self.executable)
@@ -137,6 +143,7 @@ class CommandLineTransport(SerializableMixin):
       ValueError: If ``timeout`` is not positive.
       asyncio.TimeoutError: If the process does not finish before ``timeout``.
     """
+    require_live_io()
     if not self._is_setup:
       raise RuntimeError(
         f"Command-line I/O for '{self.human_readable_device_name}' is not set up; "

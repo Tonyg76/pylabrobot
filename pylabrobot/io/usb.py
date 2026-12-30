@@ -6,7 +6,12 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Callable, List, Optional, Union
 
 from pylabrobot.events import emit_event
-from pylabrobot.io.capture import Command, capturer, get_capture_or_validation_active
+from pylabrobot.io.capture import (
+  Command,
+  capturer,
+  get_capture_or_validation_active,
+  require_live_io,
+)
 from pylabrobot.io.errors import ValidationError
 from pylabrobot.io.io import IOBase
 from pylabrobot.io.validation_utils import LOG_LEVEL_IO, align_sequences
@@ -84,7 +89,7 @@ class USB(IOBase):
 
     super().__init__()
 
-    if get_capture_or_validation_active():
+    if get_capture_or_validation_active() and not isinstance(self, USBValidator):
       raise RuntimeError("Cannot create a new USB object while capture or validation is active")
 
     assert packet_read_timeout < read_timeout, (
@@ -134,6 +139,7 @@ class USB(IOBase):
         (specified by the `write_timeout` attribute).
     """
 
+    require_live_io()
     if self.dev is None or self.read_endpoint is None:
       raise RuntimeError(f"USB device for '{self.human_readable_device_name}' is not connected.")
 
@@ -249,6 +255,7 @@ class USB(IOBase):
       endpoint: The endpoint address to read from. If `None`, use the configured read endpoint.
     """
 
+    require_live_io()
     if self.dev is None or self.read_endpoint is None:
       raise RuntimeError(f"USB device for '{self.human_readable_device_name}' is not connected.")
 
@@ -314,6 +321,7 @@ class USB(IOBase):
     max_duration: float = 1,
   ) -> None:
     """Discard queued input from an endpoint until no packet arrives before the timeout."""
+    require_live_io()
     if self.dev is None or self.read_endpoint is None:
       raise RuntimeError(f"USB device for '{self.human_readable_device_name}' is not connected.")
 
@@ -333,6 +341,7 @@ class USB(IOBase):
     """Get a list of available devices that match the specified vendor and product IDs, and serial
     number and device_address if specified."""
 
+    require_live_io()
     found_devices = libusb_package.find(
       idVendor=self._id_vendor,
       idProduct=self._id_product,
@@ -506,6 +515,7 @@ class USB(IOBase):
   async def setup(self, empty_buffer=True):
     """Initialize the USB connection to the machine."""
 
+    require_live_io()
     if self.dev is not None:
       # previous setup did not properly finish,
       # or we are re-initializing the device.
