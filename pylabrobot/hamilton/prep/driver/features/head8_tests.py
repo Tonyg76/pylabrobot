@@ -1420,3 +1420,32 @@ def test_head8_late_refusal_leaves_no_pending_changes():
       await p.stop()
 
   asyncio.run(_run())
+
+
+@pytest.mark.parametrize("mixed_tips", [True, False])
+def test_head8_rejects_mixed_columns_before_motion(mixed_tips):
+  """A single command cannot address two columns."""
+
+  async def run():
+    deck, rack, plate, _ = _make_deck()
+    p = PrepSimulationDriver(deck=deck, declared_configuration_json=RECORDING_PREP_HEAD8)
+    await p.setup()
+    try:
+      assert p.head8 is not None
+      spots, wells = list(rack.column(0)), list(plate.column(0))
+      if mixed_tips:
+        spots[-1] = rack.column(1)[-1]
+      else:
+        await p.head8.pick_up_tips(spots)
+        wells[-1] = plate.column(1)[-1]
+      captured, _ = _record_send(p)
+      with pytest.raises(ValueError, match="column"):
+        if mixed_tips:
+          await p.head8.pick_up_tips(spots)
+        else:
+          await p.head8.aspirate(containers=wells, volume=10, disable_volume_correction=True)
+      assert not captured
+    finally:
+      await p.stop()
+
+  asyncio.run(run())
