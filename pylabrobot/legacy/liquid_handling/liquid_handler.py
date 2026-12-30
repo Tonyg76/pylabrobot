@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import inspect
 import json
@@ -64,7 +65,7 @@ from pylabrobot.resources import (
 )
 from pylabrobot.resources.errors import HasTipError
 from pylabrobot.resources.rotation import Rotation
-from pylabrobot.resources.volume_tracker import validate_volume
+from pylabrobot.resources.volume_tracker import VolumeTracker, validate_volume
 from pylabrobot.serializer import deserialize, serialize
 
 from .backends import LiquidHandlerBackend
@@ -337,6 +338,75 @@ def _check_tip_racks_available(resources: Sequence[TipSpot], action: str) -> Non
   for rack in racks.values():
     if not rack.available_for_tip_handling:
       raise ValueError(f"Cannot {action} {rack.name!r}: it is not available for tip handling.")
+
+
+def _cancel_head96_volumes(tips: Sequence[Tip | None], containers: Sequence[Container]) -> None:
+  """Invalidate tracked volumes only for positions with a mounted tip."""
+  for index, tip in enumerate(tips):
+    if tip is None:
+      continue
+    if not does_volume_tracking():
+      tip.tracker.rollback()
+      continue
+    tip.tracker.mark_unknown()
+    container = containers[0] if len(containers) == 1 else containers[index]
+    if not container.tracker.is_disabled:
+      container.tracker.mark_unknown()
+
+
+@contextlib.contextmanager
+def _track_channel_volumes(
+  ops: Sequence[SingleChannelAspiration | SingleChannelDispense],
+  channels: list[int],
+):
+  """Stage changes before dispatch and settle each tracker once, including shared wells."""
+  if not does_volume_tracking():
+    yield
+    return
+
+  changes: dict[VolumeTracker, list[tuple[int, float]]] = {}
+  for channel, op in zip(channels, ops, strict=True):
+    delta = -op.volume if isinstance(op, SingleChannelAspiration) else op.volume
+    if not op.resource.tracker.is_disabled:
+      changes.setdefault(op.resource.tracker, []).append((channel, delta))
+    changes.setdefault(op.tip.tracker, []).append((channel, -delta))
+
+  def stage(failed: Collection[int]) -> None:
+    """Apply the net change for channels that completed."""
+    for tracker, entries in changes.items():
+      total = sum(delta for channel, delta in entries if channel not in failed)
+      if total < 0:
+        tracker.remove_liquid(-total)
+      else:
+        tracker.add_liquid(total)
+
+  try:
+    stage(())
+  except Exception:
+    for tracker in changes:
+      tracker.rollback()
+    raise
+
+  try:
+    yield
+  except asyncio.CancelledError:
+    for tracker in changes:
+      tracker.mark_unknown()
+    raise
+  except ChannelizedError as error:
+    for tracker in changes:
+      tracker.rollback()
+    stage(error.errors.keys())
+    for tracker in changes:
+      tracker.commit()
+    raise
+  except Exception:
+    for tracker in changes:
+      tracker.rollback()
+    raise
+  else:
+    for tracker in changes:
+      tracker.commit()
 
 
 class LiquidHandler(Resource, Machine):
@@ -1215,6 +1285,10 @@ class LiquidHandler(Resource, Machine):
 
     # Convert everything to floats to handle exotic number types
     vols = [float(v) for v in vols]
+    for amount in vols:
+      validate_volume(amount)
+    if mix is not None and len(mix) != len(use_channels):
+      raise ValueError("Provide one mix entry per channel.")
     flow_rates = [float(fr) if fr is not None else None for fr in flow_rates]
     liquid_height = [float(lh) if lh is not None else None for lh in liquid_height]
     blow_out_air_volume = [float(bav) if bav is not None else None for bav in blow_out_air_volume]
@@ -1285,38 +1359,8 @@ class LiquidHandler(Resource, Machine):
     for extra in extras:
       del backend_kwargs[extra]
 
-    # actually aspirate the liquid. The trackers are queued inside the try, so a tracker that
-    for amount in vols:
-      validate_volume(amount)
-    if mix is not None and len(mix) != len(use_channels):
-      raise ValueError("Provide one mix entry per channel.")
-    # refuses an operation rolls every channel back below, just like a backend error.
-    error: Optional[Exception] = None
-    try:
-      for op in aspirations:
-        if does_volume_tracking():
-          if not op.resource.tracker.is_disabled:
-            op.resource.tracker.remove_liquid(op.volume)
-          op.tip.tracker.add_liquid(volume=op.volume)
+    with _track_channel_volumes(aspirations, use_channels):
       await self.backend.aspirate(ops=aspirations, use_channels=use_channels, **backend_kwargs)
-    except Exception as e:
-      error = e
-
-    # determine which channels were successful
-    successes = [error is None] * len(aspirations)
-    if error is not None and isinstance(error, ChannelizedError):
-      successes = [channel_idx not in error.errors for channel_idx in use_channels]
-
-    # commit or rollback the state trackers
-    for channel, op, success in zip(use_channels, aspirations, successes):
-      if does_volume_tracking():
-        if not op.resource.tracker.is_disabled:
-          (op.resource.tracker.commit if success else op.resource.tracker.rollback)()
-        tip_volume_tracker = self.head[channel].get_tip().tracker
-        (tip_volume_tracker.commit if success else tip_volume_tracker.rollback)()
-
-    if error is not None:
-      raise error
 
   @evented_operation("liquid_handler.dispense", _liquid_operation_event_context)
   @need_setup_finished
@@ -1414,6 +1458,10 @@ class LiquidHandler(Resource, Machine):
 
     # Convert everything to floats to handle exotic number types
     vols = [float(v) for v in vols]
+    for amount in vols:
+      validate_volume(amount)
+    if mix is not None and len(mix) != len(use_channels):
+      raise ValueError("Provide one mix entry per channel.")
     flow_rates = [float(fr) if fr is not None else None for fr in flow_rates]
     liquid_height = [float(lh) if lh is not None else None for lh in liquid_height]
     blow_out_air_volume = [float(bav) if bav is not None else None for bav in blow_out_air_volume]
@@ -1459,10 +1507,6 @@ class LiquidHandler(Resource, Machine):
 
     # create operations
     dispenses = [
-    for amount in vols:
-      validate_volume(amount)
-    if mix is not None and len(mix) != len(use_channels):
-      raise ValueError("Provide one mix entry per channel.")
       SingleChannelDispense(
         resource=r,
         volume=v,
@@ -1495,37 +1539,12 @@ class LiquidHandler(Resource, Machine):
     for extra in extras:
       del backend_kwargs[extra]
 
-    # actually dispense the liquid. The trackers are queued inside the try, so a tracker that
-    # refuses an operation rolls every channel back below, just like a backend error.
-    error: Optional[Exception] = None
     try:
-      for op in dispenses:
-        if does_volume_tracking():
-          if not op.resource.tracker.is_disabled:
-            op.resource.tracker.add_liquid(volume=op.volume)
-          op.tip.tracker.remove_liquid(op.volume)
-      await self.backend.dispense(ops=dispenses, use_channels=use_channels, **backend_kwargs)
-    except Exception as e:
-      error = e
-
-    # determine which channels were successful
-    successes = [error is None] * len(dispenses)
-    if error is not None and isinstance(error, ChannelizedError):
-      successes = [channel_idx not in error.errors for channel_idx in use_channels]
-
-    # commit or rollback the state trackers
-    for channel, op, success in zip(use_channels, dispenses, successes):
-      if does_volume_tracking():
-        if not op.resource.tracker.is_disabled:
-          (op.resource.tracker.commit if success else op.resource.tracker.rollback)()
-        tip_volume_tracker = self.head[channel].get_tip().tracker
-        (tip_volume_tracker.commit if success else tip_volume_tracker.rollback)()
-
-    if any(bav is not None for bav in blow_out_air_volume):
-      self._blow_out_air_volume = None
-
-    if error is not None:
-      raise error
+      with _track_channel_volumes(dispenses, use_channels):
+        await self.backend.dispense(ops=dispenses, use_channels=use_channels, **backend_kwargs)
+    finally:
+      if any(bav is not None for bav in blow_out_air_volume):
+        self._blow_out_air_volume = None
 
   async def transfer(
     self,
@@ -1587,6 +1606,19 @@ class LiquidHandler(Resource, Machine):
       dispense_flow_rates=dispense_flow_rates,
     )
 
+    if not targets:
+      raise ValueError("Provide at least one target.")
+    for name, values in (
+      ("target_vols", target_vols),
+      ("ratios", ratios),
+      ("dispense_flow_rates", dispense_flow_rates),
+    ):
+      if values is not None and len(values) != len(targets):
+        raise ValueError(f"Length of {name} must match the number of targets.")
+    channels = list(backend_kwargs.pop("use_channels", None) or self._default_use_channels or [0])
+    if len(channels) != 1:
+      raise ValueError("Transfer requires exactly one channel.")
+
     if target_vols is not None:
       if ratios is not None:
         raise TypeError("Cannot specify ratios and target_vols at the same time")
@@ -1613,23 +1645,11 @@ class LiquidHandler(Resource, Machine):
 
     await self.aspirate(
       resources=[source],
+      use_channels=channels,
       vols=[sum(target_vols)],
       flow_rates=[aspiration_flow_rate],
       **backend_kwargs,
     )
-    if not targets:
-      raise ValueError("Provide at least one target.")
-    for name, values in (
-      ("target_vols", target_vols),
-      ("ratios", ratios),
-      ("dispense_flow_rates", dispense_flow_rates),
-    ):
-      if values is not None and len(values) != len(targets):
-        raise ValueError(f"Length of {name} must match the number of targets.")
-    channels = list(backend_kwargs.pop("use_channels", None) or self._default_use_channels or [0])
-    if len(channels) != 1:
-      raise ValueError("Transfer requires exactly one channel.")
-
     dispense_flow_rates = dispense_flow_rates or [None] * len(targets)
     for target, vol, dfr in zip(targets, target_vols, dispense_flow_rates, strict=True):
       await self.dispense(
@@ -1646,7 +1666,6 @@ class LiquidHandler(Resource, Machine):
 
     Examples:
       Use channel index 2 for all liquid handling operations inside the context:
-      use_channels=channels,
 
       >>> with lh.use_channels([2]):
       ...   await lh.pick_up_tips(tip_rack["A1"])
@@ -1663,6 +1682,7 @@ class LiquidHandler(Resource, Machine):
       `use_channels` argument explicitly.
     """
 
+    previous = self._default_use_channels
     self._default_use_channels = channels
 
     try:
@@ -1683,7 +1703,6 @@ class LiquidHandler(Resource, Machine):
     the context, and discards them when exiting the context. When passing `discard=False`, the tips
     will be returned instead of discarded.
 
-    previous = self._default_use_channels
     Examples:
       Use tips from A1 to H1 on channels 0 to 7, then discard:
 
@@ -2044,6 +2063,7 @@ class LiquidHandler(Resource, Machine):
 
     # Convert everything to floats to handle exotic number types
     volume = float(volume)
+    validate_volume(volume)
     flow_rate = float(flow_rate) if flow_rate is not None else None
     blow_out_air_volume = float(blow_out_air_volume) if blow_out_air_volume is not None else None
 
@@ -2064,7 +2084,6 @@ class LiquidHandler(Resource, Machine):
       )
 
     if len(containers) == 1:  # single container
-    validate_volume(volume)
       container = containers[0]
       if not self._check_96_head_fits_in_container(container):
         raise ValueError("Container too small to accommodate 96 head")
@@ -2124,6 +2143,9 @@ class LiquidHandler(Resource, Machine):
             tip.tracker.add_liquid(volume=volume)
 
       await self.backend.aspirate96(aspiration=aspiration, **backend_kwargs)
+    except asyncio.CancelledError:
+      _cancel_head96_volumes(tips, containers)
+      raise
     except Exception:
       for tip in tips:
         if tip is not None:
@@ -2199,6 +2221,7 @@ class LiquidHandler(Resource, Machine):
 
     # Convert everything to floats to handle exotic number types
     volume = float(volume)
+    validate_volume(volume)
     flow_rate = float(flow_rate) if flow_rate is not None else None
     blow_out_air_volume = float(blow_out_air_volume) if blow_out_air_volume is not None else None
 
@@ -2222,7 +2245,6 @@ class LiquidHandler(Resource, Machine):
     # if we do not (for example because the plunger was up on tip pickup), and we
     # do not have volume tracking enabled, we just ignore it.
     if len(containers) == 1:  # single container
-    validate_volume(volume)
       container = containers[0]
       if not self._check_96_head_fits_in_container(container):
         raise ValueError("Container too small to accommodate 96 head")
@@ -2283,6 +2305,9 @@ class LiquidHandler(Resource, Machine):
             well.tracker.add_liquid(volume=volume)
 
       await self.backend.dispense96(dispense=dispense, **backend_kwargs)
+    except asyncio.CancelledError:
+      _cancel_head96_volumes(tips, containers)
+      raise
     except Exception:
       for tip in tips:
         if tip is not None:
